@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-whale-office",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "license": "MIT",
   "homepage": "https://github.com/CheeseAgent/dsh-whale-office#readme",
@@ -19,7 +19,7 @@
     "pixel-art",
     "whale"
   ],
-  "description": "A borderless, desktop-level pixel-art whale office pet (assets v1.3.0): six desks with swivel chairs show running, waiting for approval, finished-unread and idle sessions, with animated monitors, empty chairs and a sliding glass door; sits outside the DSH window, draggable, always on top.",
+  "description": "A borderless, desktop-level pixel-art whale office pet (assets v2.0.0): six swivel-chair desks show running, waiting for approval, finished-unread and idle sessions, with hashed hats, sub-agent baby whales, animated monitors, empty chairs, a sliding glass door and seasonal holiday offices; sits outside the DSH window, draggable, always on top.",
   "type": "module",
   "exports": {
     ".": "./index.js",

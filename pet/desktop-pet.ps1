@@ -37,6 +37,75 @@ $script:PivotY = 32.0
 $script:EffectScale = 3.5
 $script:EffectSize = 16.0
 $script:CooldownMs = 20000.0
+$script:ThemeFiles = @{
+  default        = 'office_bg_cutout.png'
+  christmas      = 'office_bg_christmas_cutout.png'
+  lunar_new_year = 'office_bg_lunar_new_year_cutout.png'
+  halloween      = 'office_bg_halloween_cutout.png'
+}
+$script:ThemeLabels = @{ auto = '自动（按节日）'; default = '默认'; christmas = '圣诞'; lunar_new_year = '春节'; halloween = '万圣节' }
+$script:ThemePrefFile = Join-Path $env:LOCALAPPDATA 'dsh-whale-pet\theme.txt'
+$script:ThemeChoice = 'auto'
+$script:ThemeName = 'default'
+
+# v2.0 hats: 8 session-hashed 40x40 frames in a 320x40 strip.
+$script:HatNames = @('santa', 'lunar_cap', 'witch', 'crown', 'propeller', 'hard_hat', 'chef', 'sprout')
+$script:HatOffsets = @{
+  enter_run        = @(0, 14)
+  typing           = @(4, -2)
+  waiting_approval = @(0, 2)
+  slacking         = @(0, 2)
+  cooldown_play    = @(0, 2)
+  sneak_out        = @(0, 18)
+}
+# Per-frame head-follow deltas in sprite pixels, relative to frame 0. Measured
+# from the bright-blue whale head bbox of each whale_spritesheet frame so hats
+# bob/sway with the typing, approval, slacking, cooldown and travel poses.
+$script:HatFrameDeltas = @{
+  enter_run        = @(@{ x = 0.0; y = 0.0 }, @{ x = 1.0; y = -2.0 }, @{ x = 2.0; y = 0.0 }, @{ x = 1.0; y = 3.0 })
+  typing           = @(@{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = 0.0 }, @{ x = 0.5; y = 1.0 }, @{ x = 0.0; y = 0.0 })
+  waiting_approval = @(@{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = -1.0 }, @{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = 0.0 })
+  slacking         = @(@{ x = 0.0; y = 0.0 }, @{ x = -1.0; y = 0.0 }, @{ x = -1.0; y = -1.0 }, @{ x = 0.0; y = -1.0 }, @{ x = 1.0; y = 0.0 }, @{ x = 0.0; y = 0.0 })
+  cooldown_play    = @(@{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = -1.0 }, @{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = -1.0 })
+  sneak_out        = @(@{ x = 0.0; y = 0.0 }, @{ x = -1.0; y = 0.0 }, @{ x = 0.0; y = 1.0 }, @{ x = 1.0; y = 0.0 })
+}
+
+# v2.0 sub-agent baby whales: 4x2 frames of 28x24, scale 3.4, pivot (14,18).
+$script:SubScale = 3.4
+$script:SubPivotX = 14.0
+$script:SubPivotY = 18.0
+$script:SubAnims = @{
+  typing           = @{ row = 0; col_start = 0; frames = 4; fps = 8.0 }
+  done             = @{ row = 1; col_start = 0; frames = 2; fps = 2.0 }
+  waiting_approval = @{ row = 1; col_start = 2; frames = 2; fps = 4.0 }
+}
+$script:SubFloorOffsets = @(
+  @{ x = -96.0; y = 26.0 }
+  @{ x = 86.0; y = 22.0 }
+  @{ x = -78.0; y = 64.0 }
+  @{ x = 74.0; y = 62.0 }
+)
+
+function Get-HolidayTheme([datetime]$date) {
+  if ($date.Month -eq 12 -and $date.Day -ge 18 -and $date.Day -le 27) { return 'christmas' }
+  if (($date.Month -eq 10 -and $date.Day -ge 25) -or ($date.Month -eq 11 -and $date.Day -le 2)) { return 'halloween' }
+  try {
+    $cal = New-Object System.Globalization.ChineseLunisolarCalendar
+    $lunarYear = $cal.GetYear($date)
+    $lunarMonth = $cal.GetMonth($date)
+    $leapMonth = $cal.GetLeapMonth($lunarYear)
+    if ($leapMonth -gt 0 -and $lunarMonth -ge $leapMonth) { $lunarMonth -= 1 }
+    $lunarDay = $cal.GetDayOfMonth($date)
+    if (($lunarMonth -eq 12 -and $lunarDay -ge 28) -or ($lunarMonth -eq 1 -and $lunarDay -le 15)) { return 'lunar_new_year' }
+  } catch { }
+  return 'default'
+}
+
+function Resolve-ThemeChoice([string]$choice) {
+  if ($choice -eq 'auto') { return (Get-HolidayTheme (Get-Date)) }
+  if ($script:ThemeFiles.ContainsKey($choice)) { return $choice }
+  return 'default'
+}
 
 # v1.2: 240x240 sheet, 40x40 frames, 6 columns x 6 rows. Rows 1-4 include the
 # swivel chair; rows 0 and 5 (travel) are chairless whales.
@@ -149,6 +218,16 @@ function Get-PreferredSeat([string]$id) {
   }
 }
 
+function Get-HatIndex([string]$id) {
+  $sha = [System.Security.Cryptography.SHA1]::Create()
+  try {
+    $digest = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($id))
+    return [int]([BitConverter]::ToUInt32($digest, 0) % 8)
+  } finally {
+    $sha.Dispose()
+  }
+}
+
 function Reconcile-Seats($previous, $activeIds, [bool]$hydrated, [double]$now) {
   $seats = New-Object System.Collections.ArrayList
   for ($i = 0; $i -lt 6; $i++) {
@@ -227,6 +306,34 @@ function New-Crop([System.Windows.Media.Imaging.BitmapSource]$sheet, [int]$x, [i
   $crop = New-Object System.Windows.Media.Imaging.CroppedBitmap($sheet, (New-Object System.Windows.Int32Rect($x, $y, $w, $h)))
   $crop.Freeze()
   return $crop
+}
+
+function Update-ThemeChecks {
+  foreach ($entry in $script:ThemeMenuEntries) {
+    try { $entry.item.IsChecked = ($entry.choice -eq $script:ThemeChoice) } catch { }
+  }
+}
+
+function Set-PetThemeChoice([string]$choice) {
+  $resolved = Resolve-ThemeChoice $choice
+  if (-not $script:ThemeFiles.ContainsKey($resolved)) { return }
+  try {
+    $path = Join-Path $script:AssetsDir $script:ThemeFiles[$resolved]
+    $sheet = Load-Bitmap $path
+    $script:ThemeChoice = $choice
+    $script:ThemeName = $resolved
+    $script:BgPath = $path
+    $script:BgImage.Source = $sheet
+    try {
+      $dir = Split-Path -Parent $script:ThemePrefFile
+      if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+      [System.IO.File]::WriteAllText($script:ThemePrefFile, $choice, [System.Text.Encoding]::UTF8)
+    } catch { }
+    Update-ThemeChecks
+    Write-PetLog "theme choice=$choice resolved=$resolved"
+  } catch {
+    Write-PetLog "theme switch failed: $($_.Exception.Message)"
+  }
 }
 
 function Get-DpiScale {
@@ -454,10 +561,39 @@ function Hide-Seat([int]$i) {
   $script:WhaleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:WhaleImgs[$i].ToolTip = $null
   $script:WhaleImgs[$i].RenderTransform = [System.Windows.Media.Transform]::Identity
+  $script:HatImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:HatImgs[$i].ToolTip = $null
   $script:ChairImgs[$i].Visibility = [System.Windows.Visibility]::Visible
   $script:OverlayImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:BubbleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:DotImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  Hide-Subwhales $i
+}
+
+function Hide-Subwhales([int]$i) {
+  for ($j = 0; $j -lt 4; $j++) {
+    $script:SubImgs[$i * 4 + $j].Visibility = [System.Windows.Visibility]::Collapsed
+  }
+}
+
+function Render-Subwhales([int]$i, $item, [double]$now) {
+  $subs = @()
+  if ($item -and $item.subagents) { $subs = @($item.subagents) }
+  for ($j = 0; $j -lt 4; $j++) {
+    $subImg = $script:SubImgs[$i * 4 + $j]
+    if ($j -lt $subs.Count -and $subs[$j]) {
+      $subState = [string]$subs[$j].state
+      $subAnim = $script:SubAnims[$subState]
+      if ($subAnim) {
+        $childFrames = $script:SubFrames[$subState]
+        $subIdx = [int]([Math]::Floor(($now + $i * 71.0 + $j * 113.0) / (1000.0 / $subAnim.fps))) % $subAnim.frames
+        $subImg.Source = $childFrames[$subIdx]
+        $subImg.Visibility = [System.Windows.Visibility]::Visible
+        continue
+      }
+    }
+    $subImg.Visibility = [System.Windows.Visibility]::Collapsed
+  }
 }
 
 function Test-MovesLeft($points, [double]$total, [double]$progress) {
@@ -479,6 +615,7 @@ function Render-Travel([int]$i, $pos, [string]$animName, [double]$now, [bool]$fl
   if ($flip) { $img.RenderTransform = $script:FlipX } else { $img.RenderTransform = [System.Windows.Media.Transform]::Identity }
   # Travel frames are chairless: keep the empty swivel chair waiting at the desk.
   $script:ChairImgs[$i].Visibility = [System.Windows.Visibility]::Visible
+  Hide-Subwhales $i
   $seatNow = $script:Seats[$i]
   if ($seatNow) {
     $travelItem = $script:SessionById[$seatNow.id]
@@ -491,6 +628,26 @@ function Render-Travel([int]$i, $pos, [string]$animName, [double]$now, [bool]$fl
   $top = (($pos.y - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
   Set-ImagePosition $img $left $top
   [System.Windows.Controls.Panel]::SetZIndex($img, [int][Math]::Round($pos.y))
+  $hatImg = $script:HatImgs[$i]
+  if ($seatNow) {
+    $hatIdx = Get-HatIndex ([string]$seatNow.id)
+    $hatImg.Source = $script:HatFrames[$hatIdx]
+    $hatImg.Visibility = [System.Windows.Visibility]::Visible
+    $hatImg.RenderTransform = $img.RenderTransform
+    $hatOff = $script:HatOffsets[$animName]
+    $hatDelta = $script:HatFrameDeltas[$animName][$idx]
+    $hatOffX = [double]$hatOff[0] + [double]$hatDelta.x * $script:WhaleScale
+    $hatOffY = [double]$hatOff[1] + [double]$hatDelta.y * $script:WhaleScale
+    if ($flip) { $hatOffX = -$hatOffX }
+    $hatX = $pos.x + $hatOffX
+    $hatY = $pos.y + $hatOffY
+    $hatLeft = (($hatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
+    $hatTop = (($hatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+    Set-ImagePosition $hatImg $hatLeft $hatTop
+    [System.Windows.Controls.Panel]::SetZIndex($hatImg, [int][Math]::Round($pos.y))
+  } else {
+    $hatImg.Visibility = [System.Windows.Visibility]::Collapsed
+  }
   $script:OverlayImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:BubbleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:DotImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
@@ -526,6 +683,23 @@ function Render-Seated([int]$i, [string]$state, [double]$now, $item) {
   $top = (($station.seatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
   Set-ImagePosition $img $left $top
   [System.Windows.Controls.Panel]::SetZIndex($img, [int]$station.seatY)
+  $hatImg = $script:HatImgs[$i]
+  if ($item) {
+    $hatIdx = Get-HatIndex ([string]$item.id)
+    $hatImg.Source = $script:HatFrames[$hatIdx]
+    $hatImg.Visibility = [System.Windows.Visibility]::Visible
+    $hatImg.RenderTransform = [System.Windows.Media.Transform]::Identity
+    $hatOff = $script:HatOffsets[$animName]
+    $hatDelta = $script:HatFrameDeltas[$animName][$idx]
+    $hatX = $station.seatX + [double]$hatOff[0] + [double]$hatDelta.x * $script:WhaleScale
+    $hatY = $station.seatY + [double]$hatOff[1] + [double]$hatDelta.y * $script:WhaleScale
+    $hatLeft = (($hatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
+    $hatTop = (($hatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+    Set-ImagePosition $hatImg $hatLeft $hatTop
+    [System.Windows.Controls.Panel]::SetZIndex($hatImg, [int]$station.seatY)
+  } else {
+    $hatImg.Visibility = [System.Windows.Visibility]::Collapsed
+  }
 
   $overlayImg = $script:OverlayImgs[$i]
   if ($visual.overlay) {
@@ -570,6 +744,7 @@ function Render-Seated([int]$i, [string]$state, [double]$now, $item) {
   } else {
     $dotImg.Visibility = [System.Windows.Visibility]::Collapsed
   }
+  Render-Subwhales $i $item $now
 }
 
 function Update-Tooltip {
@@ -619,7 +794,15 @@ function Read-StateFile {
     $map = @{}
     if ($payload.sessions) {
       foreach ($item in $payload.sessions) {
-        $entry = @{ id = [string]$item.id; title = [string]$item.title; state = [string]$item.state; updatedAt = [double]$item.updatedAt }
+        $subagents = @()
+        if ($item.subagents) {
+          foreach ($sub in @($item.subagents)) {
+            if ($sub -and $sub.id) {
+              $subagents += @{ id = [string]$sub.id; state = [string]$sub.state }
+            }
+          }
+        }
+        $entry = @{ id = [string]$item.id; title = [string]$item.title; state = [string]$item.state; updatedAt = [double]$item.updatedAt; subagents = $subagents }
         $sessions += $entry
         $map[$entry.id] = $entry
       }
@@ -739,6 +922,8 @@ public static class WhalePetRegion {
 
 $script:WhaleImgs = @()
 $script:ChairImgs = @()
+$script:HatImgs = @()
+$script:SubImgs = @()
 $script:OverlayImgs = @()
 $script:BubbleImgs = @()
 $script:DotImgs = @()
@@ -747,6 +932,8 @@ $script:DoorFrames = @()
 $script:DoorMode = 'closed'
 $script:DoorFrame = 0
 $script:DoorSince = 0.0
+$script:BgImage = $null
+$script:ThemeMenuEntries = @()
 $script:TipBorder = $null
 $script:TipText = $null
 $script:Timer = $null
@@ -797,13 +984,24 @@ try {
   $canvas.Height = $script:H
   $window.Content = $canvas
 
-  $bgPath = Join-Path $AssetsDir 'office_bg_cutout.png'
+  $script:ThemeChoice = 'auto'
+  try {
+    if (Test-Path -LiteralPath $script:ThemePrefFile) {
+      $savedTheme = (Get-Content -LiteralPath $script:ThemePrefFile -Raw -Encoding UTF8).Trim()
+      if ($savedTheme -eq 'auto' -or $script:ThemeFiles.ContainsKey($savedTheme)) { $script:ThemeChoice = $savedTheme }
+    }
+  } catch { }
+  $script:ThemeName = Resolve-ThemeChoice $script:ThemeChoice
+  Write-PetLog "theme choice=$($script:ThemeChoice) resolved=$($script:ThemeName)"
+  $bgPath = Join-Path $AssetsDir $script:ThemeFiles[$script:ThemeName]
   $script:BgPath = $bgPath
   $whalePath = Join-Path $AssetsDir 'whale_spritesheet.png'
   $effectPath = Join-Path $AssetsDir 'effects_spritesheet.png'
   $overlayPath = Join-Path $AssetsDir 'screen_overlays.png'
   $chairPath = Join-Path $AssetsDir 'empty_chair.png'
   $doorPath = Join-Path $AssetsDir 'door_anim.png'
+  $hatsPath = Join-Path $AssetsDir 'hats_spritesheet.png'
+  $subPath = Join-Path $AssetsDir 'sub_whale_spritesheet.png'
   # Clone through a non-locking stream so hot-swapping pet assets never hits a file lock.
   $bgStream = New-Object System.IO.FileStream($bgPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
   try {
@@ -817,6 +1015,8 @@ try {
   $overlaySheet = Load-Bitmap $overlayPath
   $chairSheet = Load-Bitmap $chairPath
   $doorSheet = Load-Bitmap $doorPath
+  $hatsSheet = Load-Bitmap $hatsPath
+  $subSheet = Load-Bitmap $subPath
 
   $bgImage = New-Object System.Windows.Controls.Image
   $bgImage.Source = $bgSheet
@@ -828,6 +1028,7 @@ try {
   [System.Windows.Controls.Canvas]::SetTop($bgImage, 0.0)
   [System.Windows.Controls.Panel]::SetZIndex($bgImage, 0)
   [void]$canvas.Children.Add($bgImage)
+  $script:BgImage = $bgImage
 
   # v1.3 sliding glass door: 3 frames (240x320 each) on top of background,
   # below screen overlays / chairs / whales, at native top-left (360,150).
@@ -874,7 +1075,23 @@ try {
     $script:OverlayFrames[$ovName] = $ovFrames
   }
 
+  $script:HatFrames = @()
+  for ($f = 0; $f -lt 8; $f++) {
+    $script:HatFrames += New-Crop $hatsSheet ($f * 40) 0 40 40
+  }
+  $script:SubFrames = @{}
+  foreach ($subName in $script:SubAnims.Keys) {
+    $subAnim = $script:SubAnims[$subName]
+    $frameList = @()
+    for ($f = 0; $f -lt $subAnim.frames; $f++) {
+      $frameList += New-Crop $subSheet (($subAnim.col_start + $f) * 28) ($subAnim.row * 24) 28 24
+    }
+    $script:SubFrames[$subName] = $frameList
+  }
+
   $whaleSize = 40.0 * $script:WhaleScale * $script:S
+  $subW = 28.0 * $script:SubScale * $script:S
+  $subH = 24.0 * $script:SubScale * $script:S
   $overlayW = 80.0 * $script:S
   $overlayH = 90.0 * $script:S
   $effectDisplay = $script:EffectSize * $script:EffectScale * $script:S
@@ -920,6 +1137,17 @@ try {
     [void]$canvas.Children.Add($whale)
     $script:WhaleImgs += $whale
 
+    $hat = New-Object System.Windows.Controls.Image
+    $hat.Width = $whaleSize
+    $hat.Height = $whaleSize
+    $hat.Stretch = [System.Windows.Media.Stretch]::Fill
+    $hat.RenderTransformOrigin = New-Object System.Windows.Point(0.5, 0.5)
+    $hat.Visibility = [System.Windows.Visibility]::Collapsed
+    $hat.IsHitTestVisible = $false
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($hat, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    [void]$canvas.Children.Add($hat)
+    $script:HatImgs += $hat
+
     $bubble = New-Object System.Windows.Controls.Image
     $bubble.Width = $effectDisplay
     $bubble.Height = $effectDisplay
@@ -939,6 +1167,23 @@ try {
     [System.Windows.Controls.Panel]::SetZIndex($dot, 1001)
     [void]$canvas.Children.Add($dot)
     $script:DotImgs += $dot
+
+    for ($j = 0; $j -lt 4; $j++) {
+      $subImg = New-Object System.Windows.Controls.Image
+      $subImg.Width = $subW
+      $subImg.Height = $subH
+      $subImg.Stretch = [System.Windows.Media.Stretch]::Fill
+      $subImg.Visibility = [System.Windows.Visibility]::Collapsed
+      $subImg.IsHitTestVisible = $false
+      [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($subImg, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+      $subOff = $script:SubFloorOffsets[$j]
+      $subLeft = (($station.seatX + [double]$subOff.x - $script:SubPivotX * $script:SubScale) - $script:CropX) * $script:S
+      $subTop = (($station.seatY + [double]$subOff.y - $script:SubPivotY * $script:SubScale) - $script:CropY) * $script:S
+      Set-ImagePosition $subImg $subLeft $subTop
+      [System.Windows.Controls.Panel]::SetZIndex($subImg, [int][Math]::Round($station.seatY + [double]$subOff.y))
+      [void]$canvas.Children.Add($subImg)
+      $script:SubImgs += $subImg
+    }
   }
 
   $tipBorder = New-Object System.Windows.Controls.Border
@@ -967,6 +1212,24 @@ try {
 
   $window.ContextMenu = $null
   $menu = New-Object System.Windows.Controls.ContextMenu
+  $menuTheme = New-Object System.Windows.Controls.MenuItem
+  $menuTheme.Header = '主题'
+  $script:ThemeMenuEntries = @()
+  foreach ($themeChoice in @('auto', 'default', 'christmas', 'lunar_new_year', 'halloween')) {
+    $themeItem = New-Object System.Windows.Controls.MenuItem
+    $themeItem.Header = [string]$script:ThemeLabels[$themeChoice]
+    $themeItem.IsCheckable = $true
+    $themeItem.IsChecked = ($themeChoice -eq $script:ThemeChoice)
+    $themeItem.Tag = $themeChoice
+    $themeItem.Add_Click({
+      param($sender, $evt)
+      Set-PetThemeChoice ([string]$sender.Tag)
+    })
+    [void]$menuTheme.Items.Add($themeItem)
+    $script:ThemeMenuEntries += @{ item = $themeItem; choice = $themeChoice }
+  }
+  [void]$menu.Items.Add($menuTheme)
+  [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
   $menuBack = New-Object System.Windows.Controls.MenuItem
   $menuBack.Header = '回到右下角'
   $menuBack.Add_Click({ Reset-PetPosition })
@@ -1098,5 +1361,6 @@ try {
   Write-PetLog 'dispatcher exited'
 } catch {
   Write-PetLog "FATAL: $($_.Exception.ToString())"
+  Write-PetLog "STACK: $($_.ScriptStackTrace)"
   exit 1
 }

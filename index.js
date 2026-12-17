@@ -2,13 +2,12 @@
  * Host half of the whale-office bundle: hosts the localhost bridge used by the
  * Web half (live Session state in, "open Session" commands out) and launches
  * the always-on-top, borderless desktop-pet window outside the DSH window.
- * (v1.3.0 assets: smooth pre-clipped transparent office background, redesigned
- * whale sprites, standalone empty chairs, animated monitor overlays and a
- * three-frame sliding glass door played during enter_run / sneak_out (an
- * arriving whale waits for the fully-open frame before stepping through; the
- * entry point is centred on the opened leaf); the
- * sprite flips to face its walking direction, desks are hash-assigned, and a
- * returning whale takes another free desk when its favorite is occupied.)
+ * (v2.0.0 assets: default + Christmas / Lunar New Year / Halloween offices,
+ * session-hashed hats that follow each whale frame's measured head bob/sway,
+ * sub-agent baby whales with laptops, standalone empty
+ * chairs, animated monitor overlays and the three-frame sliding glass door.
+ * The sprite flips to face its walking direction, desks are hash-assigned, and
+ * a returning whale takes another free desk when its favorite is occupied.)
  */
 import http from 'node:http'
 import fs from 'node:fs'
@@ -23,6 +22,7 @@ const PET_DIR = path.join(HERE, 'pet')
 const PET_SCRIPT = path.join(PET_DIR, 'desktop-pet.ps1')
 const PORTS = Array.from({ length: 14 }, (_, index) => 39527 + index)
 const KNOWN_STATES = new Set(['approval', 'question', 'waiting', 'running', 'done', 'failed', 'idle'])
+const KNOWN_SUB_STATES = new Set(['typing', 'done', 'waiting_approval'])
 const LOG_FILE = path.join(os.tmpdir(), 'dsh-whale-pet-host.log')
 const MAX_BODY = 256 * 1024
 
@@ -44,7 +44,19 @@ function sanitizeSessions(input) {
     const state = KNOWN_STATES.has(item.state) ? item.state : 'idle'
     const title = typeof item.title === 'string' ? item.title.slice(0, 240) : ''
     const updatedAt = typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt) ? item.updatedAt : 0
-    out.push({ id: item.id, title, state, updatedAt })
+    const entry = { id: item.id, title, state, updatedAt }
+    if (Array.isArray(item.subagents)) {
+      const subagents = []
+      for (let j = 0; j < item.subagents.length && subagents.length < 4; j++) {
+        const sub = item.subagents[j]
+        if (!sub || typeof sub !== 'object') continue
+        if (typeof sub.id !== 'string' || sub.id.length === 0 || sub.id.length > 200) continue
+        const subState = KNOWN_SUB_STATES.has(sub.state) ? sub.state : 'done'
+        subagents.push({ id: sub.id, state: subState })
+      }
+      if (subagents.length) entry.subagents = subagents
+    }
+    out.push(entry)
   }
   return out
 }

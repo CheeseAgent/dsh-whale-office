@@ -4,13 +4,13 @@
 [![Windows](https://img.shields.io/badge/platform-Windows-0078d4)](#运行环境)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-一个住在 DSH（DeepSeek Harness）窗口之外的**无边框像素鲸鱼办公室桌宠**。它不占任务栏、不挡透明处的鼠标点击；六只小鲸鱼坐在会旋转的办公椅上，实时显示你最关心的会话有没有在干活、在等你审批，还是已经完工但还没看。鲸鱼进出时，玻璃门会滑开并洒下一道走廊光。
+一个住在 DSH（DeepSeek Harness）窗口之外的**无边框像素鲸鱼办公室桌宠**。它不占任务栏、不挡透明处的鼠标点击；六只小鲸鱼坐在会旋转的办公椅上，实时显示你最关心的会话有没有在干活、在等你审批，还是已经完工但还没看。每只鲸鱼按会话 ID 戴一顶专属帽子，还带着自己的小跟班（子代理小鲸鱼）；鲸鱼进出时，玻璃门会滑开并洒下一道走廊光。
 
 A borderless pixel-art whale-office desktop pet for DeepSeek Harness on Windows. It lives outside the DSH window, shows live session states on six swivel-chair workstations, opens a sliding glass door when whales come and go, and quietly sneaks out after you've read a finished session.
 
 ![鲸鱼工位桌宠预览：像素鲸鱼在办公室里工作、等审批、摸鱼、溜走](docs/preview.png)
 
-> **版本说明**：插件代码版本 **0.1.0**；美术素材来自 **DSH Pixel Whale Office Assets v1.3.0**（由 Gemini 协助生成）。素材版本和代码版本分开记。
+> **版本说明**：插件代码版本 **0.1.1**；美术素材来自 **DSH Pixel Whale Office Assets v2.0.0**（由 Gemini 协助生成）。素材版本和代码版本分开记。
 
 ## 它能做什么
 
@@ -25,6 +25,9 @@ A borderless pixel-art whale-office desktop pet for DeepSeek Harness on Windows.
 - **点击、拖动和提示**：点鲸鱼在 DSH 里打开对应会话并前置窗口；拖动办公室可移动并记住位置；悬停鲸鱼有“状态 · 会话标题”提示；右键可“回到右下角”或“退出桌宠”。
 - **稳定又讲义气的工位**：按会话 ID 的 SHA-1 稳定分配首选工位；原座位被别的鲸鱼占了就顺延找空位，不赶人；六席全满时让“玩一会儿”里最久的那只提前下班腾位；所有会话都在干活时新来的在门口等。同一会话跑掉后再回来，仍优先回原工位。
 - **会自己走对方向**：后来居上的鲸鱼沿路径向左走时自动水平翻面，不会再看到倒车出场。
+- **节日限定办公室（v2.0）**：默认自动按日期换主题——圣诞（12/18–12/27，彩灯、花环、雪天、圣诞树）、万圣节（10/25–11/02，紫橙灯串、蛛网、蝙蝠、南瓜灯）、春节（农历腊月廿八到正月十五，红灯笼、福字、金桔树）、其余时间默认办公室。右键 → **主题** 可以手动切换（自动／默认／圣诞／春节／万圣节）并记住选择。
+- **按会话发帽子（v2.0）**：8 顶帽子按会话 ID 哈希固定分配（圣诞帽、瓜皮帽、女巫帽、皇冠、竹蜻蜓、安全帽、厨师帽、嫩芽）；同一会话每次回来都戴同一顶，打字、等审批、摸鱼、玩一会儿、跑进跑出都逐帧跟着鲸鱼头部的上下弹动/左右摇摆移动（向左走时一起翻面），不会固定悬在原地。
+- **子代理小鲸鱼（v2.0）**：父会话正在跑的子代理会变成最多 4 只小鲸鱼，围着父鲸鱼的工位地板坐成一圈、抱着小笔记本。正在干活的敲键盘（`typing`），等你审批的举红色 `!`（`waiting_approval`），已完工未读的合上电脑打盹（`done`）；父鲸鱼或小鲸鱼空闲后自动收起。
 - **说关就关**：插件列表里有开关。关掉时桌宠窗口关闭、本机桥接端口释放、临时状态文件清理；打开时重新启动并自动连接 Web 端状态流。
 
 ## 安装
@@ -45,7 +48,7 @@ A borderless pixel-art whale-office desktop pet for DeepSeek Harness on Windows.
 | 左键点鲸鱼 | 在 DSH 中打开该会话，并尝试把 DSH 主窗口带到前台 |
 | 按住办公室内部拖动 | 移动桌宠位置，松手保存 |
 | 鼠标悬停鲸鱼 | 显示“当前状态 · 会话标题” |
-| 右键 | `回到右下角` / `退出桌宠` |
+| 右键 | `主题` 子菜单（自动／默认／圣诞／春节／万圣节）、`回到右下角`、`退出桌宠` |
 | 插件列表开关 | 关闭：桌宠退出、桥接释放、临时状态清理；打开：重新出现并恢复同步 |
 
 **没有在干活的时候鲸鱼都在哪？** 空闲会话不占工位；你刚看完的会话会让鲸鱼留在原位玩 20 秒再溜走。点开一个还在运行的会话不会让它停止敲键盘——只有会话真正结束/空闲后，它才进入“玩一会儿”。
@@ -68,12 +71,15 @@ dsh-whale-office/
 ├─ icon.png                  Plugin icon
 ├─ pet/
 │  ├─ desktop-pet.ps1        Windows PowerShell 5.1 + WPF desktop pet
-│  ├─ office_bg_cutout.png   v1.3 transparent office background, cropped 940×688
-│  ├─ whale_spritesheet.png  v1.3 redesigned whale+chair frames (240×240)
-│  ├─ empty_chair.png        v1.3 swivel chair (40×40)
+│  ├─ office_bg_cutout.png + office_bg_{christmas,lunar_new_year,halloween}_cutout.png
+│  │                           default + 3 holiday offices, each cropped 940×688
+│  ├─ whale_spritesheet.png  whale+chair frames (240×240, 40×40 cells)
+│  ├─ empty_chair.png        swivel chair (40×40)
+│  ├─ hats_spritesheet.png   8 session-hashed hats (320×40, 40×40 cells)
+│  ├─ sub_whale_spritesheet.png  sub-agent baby whales (112×48, 28×24 cells)
 │  ├─ effects_spritesheet.png / screen_overlays.png
-│  └─ door_anim.png          v1.3 sliding glass door, 3 frames (720×320)
-├─ lib/assets/               Original v1.3.0 assets, content-hashed, exported via ./assets/*
+│  └─ door_anim.png          sliding glass door, 3 frames (720×320)
+├─ lib/assets/               Original v2.0.0 assets, content-hashed, exported via ./assets/*
 ├─ docs/
 │  ├─ DETAIL.md              Full architecture and behavior notes (中文)
 │  ├─ PREVIEW.md / PREVIEW.zh.md / preview.png
@@ -83,13 +89,13 @@ dsh-whale-office/
 ## 实现小抄
 
 - **Host ↔ Web**：`client.js` 只订阅会话列表、工作区列表、会话状态与输入框焦点，把 `{sessions,inputFocused}` 同步给本机桥接；点击鲸鱼时 Host 通过 SSE `whale-open` 把会话 ID 广播回 Web 端，由 `uiWorkspace.openSession(id)` 打开。
-- **状态来源**：运行中、等待审批/回答、完工未读/失败均来自 DSH 提供的会话状态；子代理、空白、已归档会话不显示。它只读取会话数据，不写会话记录。
+- **状态来源**：运行中、等待审批/回答、完工未读/失败均来自 DSH 提供的会话状态；子代理不占主工位，而是聚在所属父会话工位的脚边（最多 4 只）；空白/已归档会话不显示。它只读取会话数据，不写会话记录。
 - **桌宠渲染**：窗口 235×172 DIP；鲸鱼/椅子 42 DIP（40px × 4.2 × 0.25）；显示器覆盖层 80×90 → 20×22.5 DIP；门 240×320 → 60×80 DIP；全部最近邻采样保持像素感。帧率/帧数/坐标来自素材 `config.json`，详见 [docs/DETAIL.md](docs/DETAIL.md)。
-- **已知限制**：只支持 Windows；美术素材为 v1.3.0 的固定内容；若 DSH 关闭到没有页面渲染，桌宠保留最后状态，重新打开页面后恢复同步；“玩一会儿”的 20 秒倒计时会在聊天输入框聚焦时暂停。
+- **已知限制**：只支持 Windows；主题只在节日窗口内自动生效（其他日期请用右键 → 主题手动选）；子代理小鲸鱼只展示运行中、等待审批或完工未读的子代理，空闲的会收起；若 DSH 关闭到没有页面渲染，桌宠保留最后状态，重新打开页面后恢复同步；“玩一会儿”的 20 秒倒计时会在聊天输入框聚焦时暂停。
 
 ## 许可
 
 - **代码**：MIT，见 [LICENSE](LICENSE)。
-- **像素素材**：DSH Pixel Whale Office Assets **v1.3.0**（随包附带，含办公室背景、鲸鱼/旋转椅、空椅、显示器覆盖层、特效图标和滑动门帧）。素材由本项目的作者通过 Gemini 生成并随插件分发。
+- **像素素材**：DSH Pixel Whale Office Assets **v2.0.0**（随包附带，含 4 套办公室背景、鲸鱼/旋转椅、8 顶帽子、子代理小鲸鱼、空椅、显示器覆盖层、特效图标和滑动门帧）。素材由本项目的作者通过 Gemini 生成并随插件分发。
 
 欢迎提 Issue 或 PR 一起把这只小鲸鱼养得更好。

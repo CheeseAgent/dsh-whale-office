@@ -38,19 +38,48 @@ window.__ModuleLoader__.load({
       return statusSnap[id];
     }
 
+    function classifySubagent(entry, status) {
+      if (status) {
+        if (status.pendingInteraction) return 'waiting_approval';
+        if (typeof status.running === 'boolean') {
+          if (status.running) return 'typing';
+        } else if (entry.running === true) {
+          return 'typing';
+        }
+        if (status.completionUnread === true) return 'done';
+        return null;
+      }
+      return entry.running === true ? 'typing' : null;
+    }
+
     function buildRankedSessions(sessionSnap, workspaceSnap, statusSnap) {
       const byId = sessionSnap && sessionSnap.byId && typeof sessionSnap.byId === 'object' ? sessionSnap.byId : {};
       const ids = sessionSnap && Array.isArray(sessionSnap.ids) ? sessionSnap.ids : Object.keys(byId);
       const archivedList = workspaceSnap && Array.isArray(workspaceSnap.archivedSessionIds) ? workspaceSnap.archivedSessionIds : [];
       const archived = new Set(archivedList);
       const out = [];
+      const subByParent = new Map();
       for (let i = 0; i < ids.length; i++) {
         const id = ids[i];
         const entry = byId[id];
         if (!entry || typeof entry !== 'object') continue;
+        if (entry.origin === 'subagent') {
+          const parentId = typeof entry.parentId === 'string'
+            ? entry.parentId
+            : (typeof entry.parentSessionId === 'string' ? entry.parentSessionId : '');
+          if (!parentId) continue;
+          const subState = classifySubagent(entry, readStatus(statusSnap, id));
+          if (!subState) continue;
+          if (!subByParent.has(parentId)) subByParent.set(parentId, []);
+          subByParent.get(parentId).push({
+            id,
+            state: subState,
+            updatedAt: typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0,
+          });
+          continue;
+        }
         if (archived.has(id)) continue;
         if (entry.blank === true) continue;
-        if (entry.origin === 'subagent') continue;
         const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
         const display = typeof entry.displayTitle === 'string' ? entry.displayTitle.trim() : '';
         const title = rawTitle || (display && display !== id ? display : '');
@@ -68,6 +97,16 @@ window.__ModuleLoader__.load({
         || b.updatedAt - a.updatedAt
         || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
       ));
+      for (const item of out) {
+        const kids = subByParent.get(item.id);
+        if (kids && kids.length) {
+          kids.sort((a, b) => (
+            a.updatedAt - b.updatedAt
+            || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+          ));
+          item.subagents = kids.slice(0, 4).map(kid => ({ id: kid.id, state: kid.state }));
+        }
+      }
       return out;
     }
 
@@ -154,7 +193,13 @@ window.__ModuleLoader__.load({
               ctx.sessions.list.getSnapshot(),
               ctx.workspaces.list.getSnapshot(),
               ctx.uiSession.sessionStatus.getSnapshot(),
-            ).map(item => ({ id: item.id, title: item.title, state: item.state, updatedAt: item.updatedAt }));
+            ).map(item => ({
+              id: item.id,
+              title: item.title,
+              state: item.state,
+              updatedAt: item.updatedAt,
+              ...(item.subagents && item.subagents.length ? { subagents: item.subagents } : {}),
+            }));
             lastPublished = Date.now();
             const response = await fetch(`${bridgeBase}/state`, {
               method: 'POST',
@@ -219,6 +264,7 @@ window.__ModuleLoader__.load({
         STRINGS: {},
         buildRankedSessions,
         classifySession,
+        classifySubagent,
         inputFocused,
       },
     };
