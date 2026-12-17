@@ -49,7 +49,8 @@ $script:ThemeChoice = 'auto'
 $script:ThemeName = 'default'
 
 # v2.0 hats: 8 session-hashed 40x40 frames in a 320x40 strip.
-$script:HatNames = @('santa', 'lunar_cap', 'witch', 'crown', 'propeller', 'hard_hat', 'chef', 'sprout')
+# The 9th "hat" is going bare-headed: no hat is also a valid style.
+$script:HatNames = @('santa', 'lunar_cap', 'witch', 'crown', 'propeller', 'hard_hat', 'chef', 'sprout', 'none')
 $script:HatOffsets = @{
   enter_run        = @(0, 14)
   typing           = @(4, -2)
@@ -80,10 +81,10 @@ $script:SubAnims = @{
   waiting_approval = @{ row = 1; col_start = 2; frames = 2; fps = 4.0 }
 }
 $script:SubFloorOffsets = @(
-  @{ x = -96.0; y = 26.0 }
-  @{ x = 86.0; y = 22.0 }
-  @{ x = -78.0; y = 64.0 }
-  @{ x = 74.0; y = 62.0 }
+  @{ x = -56.0; y = 20.0 }
+  @{ x = 54.0; y = 18.0 }
+  @{ x = -38.0; y = 44.0 }
+  @{ x = 40.0; y = 42.0 }
 )
 
 function Get-HolidayTheme([datetime]$date) {
@@ -222,7 +223,7 @@ function Get-HatIndex([string]$id) {
   $sha = [System.Security.Cryptography.SHA1]::Create()
   try {
     $digest = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($id))
-    return [int]([BitConverter]::ToUInt32($digest, 0) % 8)
+    return [int]([BitConverter]::ToUInt32($digest, 0) % 9)
   } finally {
     $sha.Dispose()
   }
@@ -631,20 +632,25 @@ function Render-Travel([int]$i, $pos, [string]$animName, [double]$now, [bool]$fl
   $hatImg = $script:HatImgs[$i]
   if ($seatNow) {
     $hatIdx = Get-HatIndex ([string]$seatNow.id)
-    $hatImg.Source = $script:HatFrames[$hatIdx]
-    $hatImg.Visibility = [System.Windows.Visibility]::Visible
-    $hatImg.RenderTransform = $img.RenderTransform
-    $hatOff = $script:HatOffsets[$animName]
-    $hatDelta = $script:HatFrameDeltas[$animName][$idx]
-    $hatOffX = [double]$hatOff[0] + [double]$hatDelta.x * $script:WhaleScale
-    $hatOffY = [double]$hatOff[1] + [double]$hatDelta.y * $script:WhaleScale
-    if ($flip) { $hatOffX = -$hatOffX }
-    $hatX = $pos.x + $hatOffX
-    $hatY = $pos.y + $hatOffY
-    $hatLeft = (($hatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
-    $hatTop = (($hatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
-    Set-ImagePosition $hatImg $hatLeft $hatTop
-    [System.Windows.Controls.Panel]::SetZIndex($hatImg, [int][Math]::Round($pos.y))
+    if ($hatIdx -lt $script:HatFrames.Count) {
+      $hatImg.Source = $script:HatFrames[$hatIdx]
+      $hatImg.Visibility = [System.Windows.Visibility]::Visible
+      $hatImg.RenderTransform = $img.RenderTransform
+      $hatOff = $script:HatOffsets[$animName]
+      $hatDelta = $script:HatFrameDeltas[$animName][$idx]
+      $hatOffX = [double]$hatOff[0] + [double]$hatDelta.x * $script:WhaleScale
+      $hatOffY = [double]$hatOff[1] + [double]$hatDelta.y * $script:WhaleScale
+      if ($flip) { $hatOffX = -$hatOffX }
+      $hatX = $pos.x + $hatOffX
+      $hatY = $pos.y + $hatOffY
+      $hatLeft = (($hatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
+      $hatTop = (($hatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+      Set-ImagePosition $hatImg $hatLeft $hatTop
+      [System.Windows.Controls.Panel]::SetZIndex($hatImg, [int][Math]::Round($pos.y))
+    } else {
+      # hatIndex 8 is the "no hat" style.
+      $hatImg.Visibility = [System.Windows.Visibility]::Collapsed
+    }
   } else {
     $hatImg.Visibility = [System.Windows.Visibility]::Collapsed
   }
@@ -686,17 +692,21 @@ function Render-Seated([int]$i, [string]$state, [double]$now, $item) {
   $hatImg = $script:HatImgs[$i]
   if ($item) {
     $hatIdx = Get-HatIndex ([string]$item.id)
-    $hatImg.Source = $script:HatFrames[$hatIdx]
-    $hatImg.Visibility = [System.Windows.Visibility]::Visible
-    $hatImg.RenderTransform = [System.Windows.Media.Transform]::Identity
-    $hatOff = $script:HatOffsets[$animName]
-    $hatDelta = $script:HatFrameDeltas[$animName][$idx]
-    $hatX = $station.seatX + [double]$hatOff[0] + [double]$hatDelta.x * $script:WhaleScale
-    $hatY = $station.seatY + [double]$hatOff[1] + [double]$hatDelta.y * $script:WhaleScale
-    $hatLeft = (($hatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
-    $hatTop = (($hatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
-    Set-ImagePosition $hatImg $hatLeft $hatTop
-    [System.Windows.Controls.Panel]::SetZIndex($hatImg, [int]$station.seatY)
+    if ($hatIdx -lt $script:HatFrames.Count) {
+      $hatImg.Source = $script:HatFrames[$hatIdx]
+      $hatImg.Visibility = [System.Windows.Visibility]::Visible
+      $hatImg.RenderTransform = [System.Windows.Media.Transform]::Identity
+      $hatOff = $script:HatOffsets[$animName]
+      $hatDelta = $script:HatFrameDeltas[$animName][$idx]
+      $hatX = $station.seatX + [double]$hatOff[0] + [double]$hatDelta.x * $script:WhaleScale
+      $hatY = $station.seatY + [double]$hatOff[1] + [double]$hatDelta.y * $script:WhaleScale
+      $hatLeft = (($hatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
+      $hatTop = (($hatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+      Set-ImagePosition $hatImg $hatLeft $hatTop
+      [System.Windows.Controls.Panel]::SetZIndex($hatImg, [int]$station.seatY)
+    } else {
+      $hatImg.Visibility = [System.Windows.Visibility]::Collapsed
+    }
   } else {
     $hatImg.Visibility = [System.Windows.Visibility]::Collapsed
   }
@@ -1263,7 +1273,15 @@ try {
 
   $window.Add_MouseMove({
     param($s, $e)
-    if (-not $script:Down) { return }
+    if (-not $script:Down) {
+      try {
+        $hoverPos = $e.GetPosition($script:Window)
+        $hoverSeat = Get-HoverSeat $hoverPos
+        $hoverCursor = if ($hoverSeat -ge 0) { [System.Windows.Input.Cursors]::Hand } else { $null }
+        if ($script:Window.Cursor -ne $hoverCursor) { $script:Window.Cursor = $hoverCursor }
+      } catch { }
+      return
+    }
     $local = $e.GetPosition($script:Window)
     $screen = $script:Window.PointToScreen($local)
     $dx = $screen.X - $script:DownScreen.X

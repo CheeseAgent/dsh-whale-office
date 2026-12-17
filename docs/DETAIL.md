@@ -1,6 +1,6 @@
 # 鲸鱼工位 · 桌面宠物
 
-浮在 DSH 窗口之外的像素鲸鱼办公室桌宠（插件代码 v0.1.1，素材：DSH Pixel Whale Office Assets v2.0.0）。它是一个独立的、无边框、置顶、不占任务栏的 Windows 窗口；背景按办公室轮廓镂空，透明处鼠标可直接点到后面的桌面或其它窗口。
+浮在 DSH 窗口之外的像素鲸鱼办公室桌宠（插件代码 v0.1.2，素材：DSH Pixel Whale Office Assets v2.0.0）。它是一个独立的、无边框、置顶、不占任务栏的 Windows 窗口；背景按办公室轮廓镂空，透明处鼠标可直接点到后面的桌面或其它窗口。
 
 ## 架构
 
@@ -19,8 +19,8 @@
 ## v2.0.0 新增：节日主题、帽子与小跟班
 
 - **4 套办公室背景**（全部 1344×756 RGBA 透明，alpha 包围盒同为 (201,35)–(1141,723)，坐标零偏移）：默认 `office_bg.png`、圣诞 `office_bg_christmas.png`（彩灯、花环、雪天、圣诞树）、春节 `office_bg_lunar_new_year.png`（红灯笼、福字、金桔树）、万圣节 `office_bg_halloween.png`（紫橙灯串、蛛网、蝙蝠、南瓜灯）。桌宠按 alpha 包围盒分别裁成 940×688 的 `*_cutout.png`，启动时按日期自动选择：圣诞 12/18–12/27、万圣节 10/25–11/02、春节按中国农历腊月廿八至正月十五（`ChineseLunisolarCalendar`），其余默认。右键 → **主题** 可手动切换并写入 `%LOCALAPPDATA%\dsh-whale-pet\theme.txt`；选“自动（按节日）”恢复日期规则。窗口轮廓与坐标四套完全一致，所以切换主题不需要重建窗口形状。
-- **会话专属帽子** `hats_spritesheet.png`（320×40，8 个 40×40 帧，4.2×，枢轴 (20,32)）：索引顺序 `santa, lunar_cap, witch, crown, propeller, hard_hat, chef, sprout`。`hatIndex = SHA1(sessionId)` 首个 uint32 `% 8`，同一会话永远同一顶；帽子在第 0/5 行跑动时也按 `per_animation_head_offset_native`（enter 0,14 / sneak_out 0,18）对齐头部，落座/等审批/摸鱼/玩一会儿按 `typing (4,-2)`、`waiting_approval/slacking/cooldown_play (0,2)` 偏移绘制在鲸鱼帧之后。**逐帧跟头**：从 `whale_spritesheet.png` 每帧亮蓝头部区域量得相对第 0 帧的偏移（精灵像素，乘 4.2 换算为原生坐标），加到上述基础偏移上：`typing` 第 2 帧右移 0.5、下移 1；`waiting_approval` 第 1 帧上移 1；`slacking` 按 0,-1,-1,0,+1,0 左右摇摆并带 1 像素上下起伏；`cooldown_play` 第 1/3 帧上移 1；`enter_run` 为 (0,0),(1,-2),(2,0),(1,3)；`sneak_out` 为 (0,0),(-1,0),(0,1),(1,0)。鲸鱼向左走被水平翻转时，帽子的基础偏移和逐帧横向偏移一起取反并翻转图帧，继续贴在头上。
-- **子代理小鲸鱼** `sub_whale_spritesheet.png`（112×48，28×24 帧 ×3.4×，枢轴 (14,18)）：每个父会话最多带 4 只，围在父工位地板的 4 个 `floor_offsets_from_parent_seat_native` 点：(-96,26)、(86,22)、(-78,64)、(74,62)。`typing` 用第 0 行 4 帧 8fps（敲发光小笔记本）；`done` 用第 1 行第 0–1 列 2 帧 2fps（合上电脑打盹）；`waiting_approval` 用第 1 行第 2–3 列 2 帧 4fps（举红色 `!`）。
+- **会话专属帽子** `hats_spritesheet.png`（320×40，8 个 40×40 帧，4.2×，枢轴 (20,32)）：索引顺序 `santa, lunar_cap, witch, crown, propeller, hard_hat, chef, sprout`，另加第 9 种 `none`（素颜，不绘制帽子）。`hatIndex = SHA1(sessionId)` 首个 uint32 `% 9`；0–7 对应上述 8 顶帽子，8 为 `none`，同一会话永远同一造型；帽子在第 0/5 行跑动时也按 `per_animation_head_offset_native`（enter 0,14 / sneak_out 0,18）对齐头部，落座/等审批/摸鱼/玩一会儿按 `typing (4,-2)`、`waiting_approval/slacking/cooldown_play (0,2)` 偏移绘制在鲸鱼帧之后。**逐帧跟头**：从 `whale_spritesheet.png` 每帧亮蓝头部区域量得相对第 0 帧的偏移（精灵像素，乘 4.2 换算为原生坐标），加到上述基础偏移上：`typing` 第 2 帧右移 0.5、下移 1；`waiting_approval` 第 1 帧上移 1；`slacking` 按 0,-1,-1,0,+1,0 左右摇摆并带 1 像素上下起伏；`cooldown_play` 第 1/3 帧上移 1；`enter_run` 为 (0,0),(1,-2),(2,0),(1,3)；`sneak_out` 为 (0,0),(-1,0),(0,1),(1,0)。鲸鱼向左走被水平翻转时，帽子的基础偏移和逐帧横向偏移一起取反并翻转图帧，继续贴在头上。
+- **子代理小鲸鱼** `sub_whale_spritesheet.png`（112×48，28×24 帧 ×3.4×，枢轴 (14,18)）：每个父会话最多带 4 只，围在父工位地板的 4 个偏移点（v0.1.2 收紧到父桌脚边）：(-56,20)、(54,18)、(-38,44)、(40,42)。`typing` 用第 0 行 4 帧 8fps（敲发光小笔记本）；`done` 用第 1 行第 0–1 列 2 帧 2fps（合上电脑打盹）；`waiting_approval` 用第 1 行第 2–3 列 2 帧 4fps（举红色 `!`）。
 - **子代理数据来源**：Web 半遍历 DSH 会话列表中的 `origin === 'subagent'` 条目（`parentId` 指向父会话；`sessionStatus` 的 `running` / `pendingInteraction` / `completionUnread` 决定状态为 `typing` / `waiting_approval` / `done`），同一父会话按更新时间排序取前 4 只随父会话发布；Host 清洗后写入状态文件。父鲸鱼出现或逗留时小鲸鱼在工位旁，父鲸鱼移动/离席或小鲸鱼空闲时收起。
 
 ## 玻璃大门动画
@@ -70,7 +70,7 @@ v1.3.0 鲸鱼表为 240×240（6 列 × 6 行，40×40 帧），`native_render_s
 - **点鲸鱼**：请求桥接 `/open?id=...` → Web 半调用 `uiWorkspace.openSession` 打开该会话；桌宠随后尝试恢复并把 DSH 主窗口带到前台。若 DSH 未打开，只记录日志，不报错。
 - **拖动**：在办公室轮廓内按住左键拖动（阈值约 4 物理像素）移动窗口，松手把位置保存到 `%LOCALAPPDATA%\dsh-whale-pet\position.json`；下次启动若仍在虚拟屏幕范围内则沿用，否则回到主屏工作区右下角（留 24 像素）。
 - 鲸鱼在进出路径上按行进方向自动左右翻面：向左走时水平翻转精灵，不再出现倒着走的画面（只翻纯鲸鱼帧，已落座带椅子的帧不翻）。
-- **悬停**：鲸鱼有 WPF 工具提示“状态 · 会话标题”；无活动会话时无提示。
+- **悬停**：主鲸鱼有 WPF 工具提示“状态 · 会话标题”，同时鼠标光标变成手型指针（`Cursors.Hand`，表示可点击打开会话）；移到空白/无会话处恢复普通指针。帽子、小鲸鱼和特效图标都不拦截鼠标，不改变命中区域。
 - **右键**菜单：`主题` 子菜单（自动（按节日）／默认／圣诞／春节／万圣节，带当前勾选）、`回到右下角`、`退出桌宠`。
 - 透明区域由窗口轮廓直接穿透，不会挡住后面的窗口；点击鲸鱼以外的办公室内部只会开始拖动，不会触发打开。
 
