@@ -96,8 +96,8 @@ dsh-whale-office/
 ## 测试
 
 - `node --test tests/run.test.mjs`：29 个用例，覆盖 `client.js` 的子代理状态归类／父会话聚合／4 只上限／归档与空白过滤，Host `sanitizeSessions` 的状态白名单（`done` 会被丢弃）、截断与坏数据，以及素材尺寸与脚本不变量。
-- `powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tests/pet-tests.ps1`：11 个用例，覆盖 BOM/语法、素材完整性、节日日期规则、9 种帽子哈希、逐帧跟头偏移表、逐像素 alpha 分层窗口检查，以及固定时钟下的真实 WPF 渲染回归（有子代理 vs 无子代理、传入 `done` 不出现、完工 450ms 仍在跑、950ms 已完全消失且画面与无子代理基线逐像素一致）。
-- `npm test` 依次跑上面两套；合计 **40 个用例**。
+- `powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tests/pet-tests.ps1`：12 个用例，覆盖 BOM/语法、素材完整性、节日日期规则、9 种帽子哈希、逐帧跟头偏移表、逐像素 alpha 分层窗口检查、7 个活跃会话的工位排队/让座逻辑，以及固定时钟下的真实 WPF 渲染回归（有子代理 vs 无子代理、传入 `done` 不出现、完工 450ms 仍在跑、950ms 已完全消失且画面与无子代理基线逐像素一致）。
+- `npm test` 依次跑上面两套；合计 **41 个用例**。
 
 ## 许可
 

@@ -159,6 +159,42 @@ Test-Case 'window: per-pixel alpha layered window, no SetWindowRgn clipping; exi
   Assert-True ($text -match '\$subImg\.RenderTransform = \$script:FlipX') 'exit sprites must mirror when running left'
 }
 
+Test-Case 'seat logic: 7 active sessions -> 6 seated, 7th waits; freed seat is handed over only after exit finishes' {
+  Invoke-Expression ((Get-FunctionText 'Get-PreferredSeat') + "`n" + (Get-FunctionText 'Reconcile-Seats'))
+  $ids = @('s0', 's1', 's2', 's3', 's4', 's5', 's6')
+  $seats = Reconcile-Seats $null $ids $false 1000.0
+  Assert-Eq $seats.Count 6 'seat count'
+  $seated = @($seats | Where-Object { $_ } | ForEach-Object { $_.id } | Sort-Object)
+  Assert-Eq ($seated -join ',') (($ids[0..5] | Sort-Object) -join ',') 'first six active sessions occupy six seats'
+  Assert-True (-not ($seated -contains 's6')) 'seventh active session must wait'
+  $seats2 = Reconcile-Seats $seats $ids $true 1100.0
+  Assert-Eq (@($seats2 | Where-Object { $_ -and $_.phase -eq 'at' }).Count) 6 'waiting seventh must not disturb six active seats'
+  Assert-Eq (@($seats2 | Where-Object { $_ -and $_.id -eq 's6' }).Count) 0 'seventh still waits while six are active'
+
+  # Without a waiter, an idle session lingers briefly...
+  $seatsNoWait = Reconcile-Seats $seats2 $ids[1..5] $true 1500.0
+  $s0Linger = @($seatsNoWait | Where-Object { $_ -and $_.id -eq 's0' })[0]
+  Assert-Eq $s0Linger.phase 'linger' 'idle seat lingers when no one is waiting'
+
+  # ...but with the seventh active waiter, the just-idled seat leaves immediately.
+  $active = @($ids[1..6])
+  $seats3 = Reconcile-Seats $seats2 $active $true 2000.0
+  $s0Leaving = @($seats3 | Where-Object { $_ -and $_.id -eq 's0' })[0]
+  Assert-Eq $s0Leaving.phase 'out' 'idle seat should head out when a seventh active session waits'
+  Assert-Eq (@($seats3 | Where-Object { $_ -and $_.id -eq 's6' }).Count) 0 'seventh waits during the exit walk'
+  Assert-Eq (@($seats3 | Where-Object { $_ -and $_.id -ne 's0' -and $_.phase -eq 'at' }).Count) 5 'other five keep their seats'
+
+  # After the exit completes, the seventh takes the freed seat and walks in.
+  for ($k = 0; $k -lt 6; $k++) { if ($seats3[$k] -and $seats3[$k].id -eq 's0') { $seats3[$k] = $null } }
+  $seats4 = Reconcile-Seats $seats3 $active $true 3000.0
+  $s6Seat = @($seats4 | Where-Object { $_ -and $_.id -eq 's6' })
+  Assert-Eq $s6Seat.Count 1 'seventh should enter after seat frees'
+  Assert-Eq $s6Seat[0].phase 'in' 'seventh enters with walk-in animation'
+  for ($k = 0; $k -lt 6; $k++) {
+    if ($seats2[$k].id -ne 's0') { Assert-Eq $seats4[$k].id $seats2[$k].id "seated session should not move (seat $k)" }
+  }
+}
+
 # ---------------------------------------------------------------------------
 # End-to-end pet renders (fixed test clock, temporary state files)
 # ---------------------------------------------------------------------------
