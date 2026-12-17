@@ -78,7 +78,7 @@ Test-Case 'pet script has valid BOM and syntax' {
 Test-Case 'v2.0 asset files and dimensions are intact' {
   $expect = @{
     'whale_spritesheet.png' = @(240, 240); 'empty_chair.png' = @(40, 40)
-    'hats_spritesheet.png' = @(320, 40); 'sub_whale_spritesheet.png' = @(112, 48)
+    'hats_spritesheet.png' = @(320, 40); 'sub_whale_spritesheet.png' = @(112, 96); 'whale_idle_spritesheet.png' = @(160, 120)
     'effects_spritesheet.png' = @(64, 16); 'screen_overlays.png' = @(320, 270); 'door_anim.png' = @(720, 320)
     'office_bg_cutout.png' = @(940, 688); 'office_bg_christmas_cutout.png' = @(940, 688)
     'office_bg_lunar_new_year_cutout.png' = @(940, 688); 'office_bg_halloween_cutout.png' = @(940, 688)
@@ -134,11 +134,19 @@ Test-Case 'per-frame hat-follow delta counts match every animation' {
   }
 }
 
-Test-Case 'sub-whales: no napping state, close offsets, 900ms exit configured' {
+Test-Case 'sub-whales: v2.1 enter/typing/done/waiting/exit lifecycle configured' {
   $sub = Get-ScriptLiteral 'SubAnims'
+  Assert-True ($sub.ContainsKey('enter_run')) 'enter_run animation missing'
   Assert-True ($sub.ContainsKey('typing')) 'typing animation missing'
+  Assert-True ($sub.ContainsKey('done')) 'brief done animation missing'
   Assert-True ($sub.ContainsKey('waiting_approval')) 'waiting_approval animation missing'
-  Assert-True (-not $sub.ContainsKey('done')) 'done napping animation must not be active'
+  Assert-True ($sub.ContainsKey('exit_run')) 'exit_run animation missing'
+  Assert-Eq ($sub['enter_run'].row) 0 'enter_run row'
+  Assert-Eq ($sub['typing'].row) 1 'typing row'
+  Assert-Eq ($sub['done'].row) 2 'done row'
+  Assert-Eq ($sub['waiting_approval'].row) 2 'waiting_approval row'
+  Assert-Eq ($sub['waiting_approval'].col_start) 2 'waiting_approval col_start'
+  Assert-Eq ($sub['exit_run'].row) 3 'exit_run row'
   $offs = Get-ScriptLiteral 'SubFloorOffsets'
   Assert-Eq $offs.Count 4 'floor offset count'
   foreach ($o in $offs) {
@@ -146,8 +154,11 @@ Test-Case 'sub-whales: no napping state, close offsets, 900ms exit configured' {
     Assert-True ([double]$o.y -le 50) "sub-whale y offset too far: $($o.y)"
   }
   $text = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
-  Assert-True ($text -match 'SubLeaveMs\s*=\s*900\.0') 'exit duration 900ms missing'
-  Assert-True ($text -match 'SubExitX\s*=\s*470\.0') 'exit point X missing'
+  Assert-True ($text -match 'SubDoneMs\s*=\s*1500\.0') 'brief done duration missing'
+  Assert-True ($text -match 'SubEnterSpeed\s*=\s*280\.0') 'enter speed missing'
+  Assert-True ($text -match 'SubExitSpeed\s*=\s*180\.0') 'exit speed missing'
+  Assert-True ($text -match 'SubEntranceX\s*=\s*455\.0') 'door entrance X missing'
+  Assert-True ($text -match 'SubEntranceY\s*=\s*360\.0') 'door entrance Y missing'
 }
 
 Test-Case 'window: per-pixel alpha layered window, no SetWindowRgn clipping; exit sprites face travel direction' {
@@ -155,7 +166,7 @@ Test-Case 'window: per-pixel alpha layered window, no SetWindowRgn clipping; exi
   Assert-True ($text -match '\$window\.AllowsTransparency\s*=\s*\$true') 'AllowsTransparency must be true'
   Assert-True ($text -match '\$window\.Background\s*=\s*\[System\.Windows\.Media\.Brushes\]::Transparent') 'window background must be transparent'
   Assert-True ($text -notmatch 'try \{ Apply-OfficeRegion \}') 'SetWindowRgn-based Apply-OfficeRegion must not be called'
-  Assert-True ($text -match 'SubExitLeft -lt \[double\]\$script:SubBaseLeft\[\$slotKey\]') 'exit flip check missing'
+  Assert-True ($text -match 'slot\.toX -lt \[double\]\$slot\.fromX') 'direction flip check missing'
   Assert-True ($text -match '\$subImg\.RenderTransform = \$script:FlipX') 'exit sprites must mirror when running left'
 }
 
@@ -195,6 +206,76 @@ Test-Case 'seat logic: 7 active sessions -> 6 seated, 7th waits; freed seat is h
   }
 }
 
+Test-Case 'v2.1 idle personalities cover 4 types and idle animations/POIs are configured' {
+  Invoke-Expression ((Get-FunctionText 'Get-StringHashUInt32') + "`n" + (Get-FunctionText 'Get-IdlePersonality'))
+  $seen = @{}
+  foreach ($sid in @('idle-demo-0', 'idle-demo-1', 'idle-demo-7', 'idle-demo-13')) {
+    $p = Get-IdlePersonality $sid
+    $seen[$p] = $true
+  }
+  Assert-True ($seen.ContainsKey('wander')) 'wander personality missing'
+  Assert-True ($seen.ContainsKey('drink_water')) 'drink_water personality missing'
+  Assert-True ($seen.ContainsKey('nap_lounge')) 'nap_lounge personality missing'
+  Assert-True ($seen.ContainsKey('leave_door')) 'leave_door personality missing'
+  $ia = Get-ScriptLiteral 'IdleAnims'
+  Assert-Eq $ia['walk_idle'].row 0 'walk_idle row'
+  Assert-Eq $ia['drink_water'].row 1 'drink_water row'
+  Assert-Eq $ia['nap_lounge'].row 2 'nap_lounge row'
+  Assert-True ((Get-ScriptLiteral 'WanderWaypoints').Count -ge 6) 'wander waypoints'
+  Assert-True ((Get-ScriptLiteral 'NapSpots').Count -ge 3) 'nap spots'
+  $wc = Get-ScriptLiteral 'WaterCoolerStand'
+  Assert-Eq "$($wc.x),$($wc.y)" '1032,488' 'water cooler stand'
+}
+
+Test-Case 'v2.1 eviction priority: away > cooldown linger > slacking; running seats are never evicted' {
+  Invoke-Expression ((Get-FunctionText 'Get-PreferredSeat') + "`n" + (Get-FunctionText 'Reconcile-Seats'))
+  $ids = @('e0', 'e1', 'e2', 'e3', 'e4', 'e5')
+  $seats = Reconcile-Seats $null $ids $false 1000.0
+
+  # away seat + linger seat + slacking seat + 3 at seats, seventh active waits.
+  $prev = @()
+  for ($k = 0; $k -lt 6; $k++) { $prev += @{ id = $seats[$k].id; phase = 'at' } }
+  $prev[0] = @{ id = $seats[0].id; phase = 'away' }
+  $prev[1] = @{ id = $seats[1].id; phase = 'linger'; since = 500.0 }
+  $states = @{}
+  $states[$seats[2].id] = 'done'
+  $states['new7'] = 'running'
+  $active = @('new7')
+  for ($k = 2; $k -lt 6; $k++) { $active += $seats[$k].id }
+  $re = Reconcile-Seats $prev $active $true 2000.0 $states
+  Assert-Eq $re[0].phase 'out' 'away idle whale must be evicted first'
+  Assert-Eq $re[1].phase 'linger' 'cooldown seat must stay while away exists'
+  Assert-Eq $re[2].phase 'at' 'slacking seat must stay while away exists'
+
+  # no away: cooldown linger is evicted before slacking.
+  $prev2 = @()
+  for ($k = 0; $k -lt 6; $k++) { $prev2 += @{ id = $seats[$k].id; phase = 'at' } }
+  $prev2[1] = @{ id = $seats[1].id; phase = 'linger'; since = 600.0 }
+  $active2 = @('new7')
+  for ($k = 2; $k -lt 6; $k++) { $active2 += $seats[$k].id }
+  $re2 = Reconcile-Seats $prev2 $active2 $true 3000.0 $states
+  Assert-Eq $re2[1].phase 'out' 'cooldown linger must be evicted next'
+  Assert-Eq $re2[2].phase 'at' 'slacking seat must stay while linger exists'
+
+  # only slacking left: it is evicted for the seventh working session.
+  $prev3 = @()
+  for ($k = 0; $k -lt 6; $k++) { $prev3 += @{ id = $seats[$k].id; phase = 'at' } }
+  $states3 = @{}
+  $states3[$seats[2].id] = 'done'
+  $states3['new7'] = 'running'
+  $active3 = @('new7') + $ids
+  $re3 = Reconcile-Seats $prev3 $active3 $true 4000.0 $states3
+  Assert-Eq $re3[2].phase 'out' 'slacking done-unread seat must be evicted when no away/linger exists'
+  Assert-Eq (@($re3 | Where-Object { $_ -and $_.id -eq 'new7' }).Count) 0 'seventh enters only after eviction completes'
+
+  # all six running: no eviction, seventh keeps waiting.
+  $states4 = @{ new7 = 'running' }
+  foreach ($id in $ids) { $states4[$id] = 'running' }
+  $re4 = Reconcile-Seats $prev3 $active3 $true 5000.0 $states4
+  Assert-Eq (@($re4 | Where-Object { $_ -and $_.phase -eq 'out' }).Count) 0 'running seats must never be evicted'
+  Assert-Eq (@($re4 | Where-Object { $_ -and $_.id -eq 'new7' }).Count) 0 'seventh waits when all six are running'
+}
+
 # ---------------------------------------------------------------------------
 # End-to-end pet renders (fixed test clock, temporary state files)
 # ---------------------------------------------------------------------------
@@ -210,6 +291,12 @@ function Save-State([string]$name, $subagents) {
   $parent = @{ id = 'session-demo-parent'; title = 'Sub-agent demo parent'; state = 'running'; updatedAt = 100; subagents = @($subagents) }
   $other = @{ id = 'session-demo-idle'; title = 'Idle demo'; state = 'idle'; updatedAt = 50 }
   $state = @{ instanceId = 'test-instance'; hostPid = 20724; inputFocused = $false; sessions = @($parent, $other) }
+  $file = Join-Path $tmpRoot "$name.json"
+  [System.IO.File]::WriteAllText($file, ($state | ConvertTo-Json -Depth 8), [System.Text.Encoding]::UTF8)
+  return $file
+}
+function Save-MainState([string]$name, [array]$sessions) {
+  $state = @{ instanceId = 'test-instance'; hostPid = 20724; inputFocused = $false; sessions = $sessions }
   $file = Join-Path $tmpRoot "$name.json"
   [System.IO.File]::WriteAllText($file, ($state | ConvertTo-Json -Depth 8), [System.Text.Encoding]::UTF8)
   return $file
@@ -239,12 +326,18 @@ try {
 
   $active5000 = Invoke-PetRender $stateActive 'active-5000.png' 5000
   $none5000 = Invoke-PetRender $stateNone 'none-5000.png' 5000
-  $none5450 = Invoke-PetRender $stateNone 'none-5450.png' 5450
-  $none5950 = Invoke-PetRender $stateNone 'none-5950.png' 5950
+  $none5700 = Invoke-PetRender $stateNone 'none-5700.png' 5700
+  $none7700 = Invoke-PetRender $stateNone 'none-7700.png' 7700
+  $none9700 = Invoke-PetRender $stateNone 'none-9700.png' 9700
   $done5000 = Invoke-PetRender $stateDone 'done-5000.png' 5000
-  $leave0 = Invoke-PetRender $stateActive 'leave-0.png' 5000 0
-  $leave450 = Invoke-PetRender $stateActive 'leave-450.png' 5000 450
-  $leave950 = Invoke-PetRender $stateActive 'leave-950.png' 5000 950
+  $leave500 = Invoke-PetRender $stateActive 'leave-500.png' 5000 500
+  $leave2500 = Invoke-PetRender $stateActive 'leave-2500.png' 5000 2500
+  $leave4500 = Invoke-PetRender $stateActive 'leave-4500.png' 5000 4500
+  $sixSessions = @()
+  for ($k = 0; $k -lt 6; $k++) { $sixSessions += @{ id = "work-$k"; title = "Work $k"; state = 'running'; updatedAt = 100 - $k } }
+  $sevenSessions = @($sixSessions) + @(@{ id = 'work-6'; title = 'Work 6'; state = 'running'; updatedAt = 94 })
+  $seven6 = Invoke-PetRender (Save-MainState 'seven-6' $sixSessions) 'seven-6.png' 5000
+  $seven7 = Invoke-PetRender (Save-MainState 'seven-7' $sevenSessions) 'seven-7.png' 5000
 
   Test-Case 'render: active sub-agents draw baby whales around parent' {
     $d = [WhaleImgDiff]::DiffPixels($active5000, $none5000)
@@ -256,19 +349,24 @@ try {
     Assert-Eq $d 0 'done state should render identically to no-sub baseline'
   }
 
-  Test-Case 'render: finished sub-agents scurry away (visible mid-exit, gone after 900ms)' {
-    $d0 = [WhaleImgDiff]::DiffPixels($leave0, $none5000)
-    Assert-True ($d0 -gt 200) "at t=0 they should still be visible (diff=$d0)"
-    $d450 = [WhaleImgDiff]::DiffPixels($leave450, $none5450)
-    Assert-True ($d450 -gt 30) "at t=450ms the moving baby whales should still be visible (diff=$d450)"
-    $d950 = [WhaleImgDiff]::DiffPixels($leave950, $none5950)
-    Assert-Eq $d950 0 'at t=950ms all finished sub-whales must be gone'
+  Test-Case 'render: finished sub-agents do brief done, then exit_run, then vanish' {
+    $dDone = [WhaleImgDiff]::DiffPixels($leave500, $none5700)
+    Assert-True ($dDone -gt 30) "at t=500ms (brief done phase) they should be visible (diff=$dDone)"
+    $dExit = [WhaleImgDiff]::DiffPixels($leave2500, $none7700)
+    Assert-True ($dExit -gt 30) "at t=2500ms (exit_run, 180 px/s) they should be visible (diff=$dExit)"
+    $dGone = [WhaleImgDiff]::DiffPixels($leave4500, $none9700)
+    Assert-Eq $dGone 0 'after done + exit_run all finished sub-whales must be gone'
   }
 
   Test-Case 'render: after all sub-agents complete the parent scene equals no-sub baseline' {
-    # leave-950 is the same state/time as none-5950 once the exit completes.
-    $d = [WhaleImgDiff]::DiffPixels($leave950, $none5950)
+    # leave-4500 is the same state/time as none-9700 once done + exit + door close completes.
+    $d = [WhaleImgDiff]::DiffPixels($leave4500, $none9700)
     Assert-Eq $d 0 'final scene should match the no-sub baseline'
+  }
+
+  Test-Case 'render: seventh active working session shows +N queue badge beside the door' {
+    $d = [WhaleImgDiff]::DiffPixels($seven7, $seven6)
+    Assert-True ($d -gt 200) "seventh session should add the +1 queue badge (diff=$d)"
   }
 } finally {
   $env:LOCALAPPDATA = $oldLad

@@ -297,23 +297,28 @@ function pngSize(relPath) {
 test('assets: sprite sheets and background cutouts have expected dimensions', () => {
   assert.deepEqual(pngSize('pet/whale_spritesheet.png'), { width: 240, height: 240 });
   assert.deepEqual(pngSize('pet/hats_spritesheet.png'), { width: 320, height: 40 });
-  assert.deepEqual(pngSize('pet/sub_whale_spritesheet.png'), { width: 112, height: 48 });
+  assert.deepEqual(pngSize('pet/whale_idle_spritesheet.png'), { width: 160, height: 120 });
+  assert.deepEqual(pngSize('pet/sub_whale_spritesheet.png'), { width: 112, height: 96 });
   for (const name of ['office_bg_cutout.png', 'office_bg_christmas_cutout.png', 'office_bg_lunar_new_year_cutout.png', 'office_bg_halloween_cutout.png']) {
     assert.deepEqual(pngSize(`pet/${name}`), { width: 940, height: 688 }, name);
   }
 });
 
-test('assets: lib/assets exposes all 11 original v2.0 PNGs with unique hashed names', () => {
+test('assets: lib/assets exposes all 12 original v2.1 PNGs with unique hashed names', () => {
   const files = fs.readdirSync(path.join(ROOT, 'lib/assets')).filter(x => x.endsWith('.png'));
-  assert.equal(files.length, 11);
-  assert.equal(new Set(files.map(x => x.replace(/-[0-9a-f]{12}\.png$/, ''))).size, 11);
+  assert.equal(files.length, 12);
+  assert.equal(new Set(files.map(x => x.replace(/-[0-9a-f]{12}\.png$/, ''))).size, 12);
+  assert.ok(files.some(x => x.startsWith('whale_idle_spritesheet-')));
+  assert.ok(files.some(x => x.startsWith('sub_whale_spritesheet-a18b709cc047')));
 });
 
-test('pet script: UTF-8 BOM preserved and no done-napping state remains', () => {
+test('pet script: UTF-8 BOM preserved and v2.1 sub-whale lifecycle constants exist', () => {
   const b = fs.readFileSync(path.join(ROOT, 'pet/desktop-pet.ps1'));
   assert.deepEqual([...b.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
   const text = b.toString('utf8');
-  assert.match(text, /SubLeaveMs\s*=\s*900\.0/);
+  assert.match(text, /SubDoneMs\s*=\s*1500\.0/);
+  assert.match(text, /SubEnterSpeed\s*=\s*280\.0/);
+  assert.match(text, /SubExitSpeed\s*=\s*180\.0/);
   assert.match(text, /% 9/);
-  assert.doesNotMatch(text, /^\s*done\s+= @\{ row = 1; col_start = 0; frames = 2; fps = 2\.0 \}/m);
+  assert.match(text, /exit_run\s+= @\{ row = 3; col_start = 0; frames = 4; fps = 8\.0 \}/);
 });

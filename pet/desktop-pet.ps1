@@ -8,7 +8,8 @@
   [string]$DebugRenderPath = '',
   [switch]$DebugTravel,
   [double]$DebugLeaveAtMs = -1.0,
-  [double]$DebugNowMs = -1.0
+  [double]$DebugNowMs = -1.0,
+  [double]$DebugIdleAfterMs = -1.0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -77,18 +78,43 @@ $script:HatFrameDeltas = @{
 $script:SubScale = 3.4
 $script:SubPivotX = 14.0
 $script:SubPivotY = 18.0
-$script:SubLeaveMs = 900.0
-$script:SubExitX = 470.0
-$script:SubExitY = 372.0
+# v2.1 sub-whales: enter_run -> typing/waiting_approval -> brief done -> exit_run.
+$script:SubDoneMs = 1500.0
+$script:SubEntranceX = 455.0
+$script:SubEntranceY = 360.0
+$script:SubEnterSpeed = 280.0
+$script:SubExitSpeed = 180.0
 $script:SubAnims = @{
-  typing           = @{ row = 0; col_start = 0; frames = 4; fps = 8.0 }
-  waiting_approval = @{ row = 1; col_start = 2; frames = 2; fps = 4.0 }
+  enter_run        = @{ row = 0; col_start = 0; frames = 4; fps = 10.0 }
+  typing           = @{ row = 1; col_start = 0; frames = 4; fps = 8.0 }
+  done             = @{ row = 2; col_start = 0; frames = 2; fps = 2.0 }
+  waiting_approval = @{ row = 2; col_start = 2; frames = 2; fps = 4.0 }
+  exit_run         = @{ row = 3; col_start = 0; frames = 4; fps = 8.0 }
 }
 $script:SubFloorOffsets = @(
   @{ x = -56.0; y = 20.0 }
   @{ x = 54.0; y = 18.0 }
   @{ x = -38.0; y = 44.0 }
   @{ x = 40.0; y = 42.0 }
+)
+
+# v2.1 off-duty whale (whale_idle_spritesheet.png): after the 20s cooldown an
+# idle whale follows its hashed personality: wander / drink_water / nap_lounge
+# / leave_door. It keeps its desk reservation while away and walks back on new work.
+$script:IdleAnims = @{
+  walk_idle  = @{ row = 0; frames = 4; fps = 6.0 }
+  drink_water = @{ row = 1; frames = 4; fps = 4.0 }
+  nap_lounge = @{ row = 2; frames = 4; fps = 3.0 }
+}
+$script:IdleWalkSpeed = 115.0
+$script:IdleReturnSpeed = 170.0
+$script:WaterCoolerStand = @{ x = 1032.0; y = 488.0 }
+$script:WanderWaypoints = @(
+  @{ x = 520.0; y = 405.0 }, @{ x = 665.0; y = 465.0 }, @{ x = 820.0; y = 515.0 }
+  @{ x = 965.0; y = 510.0 }, @{ x = 785.0; y = 555.0 }, @{ x = 600.0; y = 485.0 }
+)
+$script:NapSpots = @(
+  @{ x = 965.0; y = 530.0 }, @{ x = 575.0; y = 388.0 }, @{ x = 850.0; y = 540.0 }
 )
 
 function Get-HolidayTheme([datetime]$date) {
@@ -233,7 +259,7 @@ function Get-HatIndex([string]$id) {
   }
 }
 
-function Reconcile-Seats($previous, $activeIds, [bool]$hydrated, [double]$now) {
+function Reconcile-Seats($previous, $activeIds, [bool]$hydrated, [double]$now, $states = @{}) {
   $seats = New-Object System.Collections.ArrayList
   for ($i = 0; $i -lt 6; $i++) {
     $prev = $null
@@ -251,8 +277,13 @@ function Reconcile-Seats($previous, $activeIds, [bool]$hydrated, [double]$now) {
       if (-not $activeSet.ContainsKey([string]$seat.id)) { $seats[$i] = @{ id = $seat.id; phase = 'linger'; since = $now } }
     } elseif ($seat.phase -eq 'linger') {
       if ($activeSet.ContainsKey([string]$seat.id)) { $seats[$i] = @{ id = $seat.id; phase = 'at' } }
+    } elseif ($seat.phase -eq 'away') {
+      # Out on an idle excursion (wander / water / nap); the slot stays reserved.
+    } elseif ($seat.phase -eq 'return') {
+      # Walking back to the reserved desk after new work arrived.
     } elseif ($seat.phase -eq 'out') {
-      if ($activeSet.ContainsKey([string]$seat.id)) { $seats[$i] = @{ id = $seat.id; phase = 'at' } }
+      # Let an exit finish. This also lets an active low-priority slacking whale
+      # be evicted for a seventh working session without cancelling its exit.
     } else {
       $seats[$i] = $null
     }
@@ -266,15 +297,30 @@ function Reconcile-Seats($previous, $activeIds, [bool]$hydrated, [double]$now) {
     for ($i = 0; $i -lt 6; $i++) { if (-not $seats[$i]) { $hasFree = $true; break } }
     if (-not $hasFree) {
       $evict = -1
-      # All seats are taken: the longest-lingering whale leaves early. A
-      # returning whale never asks a seated whale to move; it takes whichever
-      # free desk its probe lands on (or waits if all six are actively working).
-      $oldest = [double]::MaxValue
+      # v2.1 eviction policy: idle excursion first, then cooldown linger,
+      # then finished-but-unread slacking. Running / waiting whales are kept.
       for ($i = 0; $i -lt 6; $i++) {
-        $s = $seats[$i]
-        if ($s -and $s.phase -eq 'linger') {
-          $since = [double]$s.since
-          if ($since -lt $oldest) { $oldest = $since; $evict = $i }
+        if ($seats[$i] -and $seats[$i].phase -eq 'away' -and -not $activeSet.ContainsKey([string]$seats[$i].id)) { $evict = $i; break }
+      }
+      if ($evict -lt 0) {
+        $oldest = [double]::MaxValue
+        for ($i = 0; $i -lt 6; $i++) {
+          $s = $seats[$i]
+          if ($s -and $s.phase -eq 'linger') {
+            $since = [double]$s.since
+            if ($since -lt $oldest) { $oldest = $since; $evict = $i }
+          }
+        }
+      }
+      if ($evict -lt 0) {
+        for ($i = 0; $i -lt 6; $i++) {
+          $s = $seats[$i]
+          if ($s -and $s.phase -eq 'at') {
+            $st = ''
+            $sid = [string]$s.id
+            if ($states.ContainsKey($sid)) { $st = [string]$states[$sid] }
+            if ($st -eq 'done' -or $st -eq 'failed') { $evict = $i; break }
+          }
         }
       }
       if ($evict -ge 0) { $seats[$evict] = @{ id = $seats[$evict].id; phase = 'out' } }
@@ -452,6 +498,11 @@ function Update-DoorAnimation([double]$now) {
   foreach ($s in $script:Seats) {
     if ($s -and ($s.phase -eq 'in' -or $s.phase -eq 'out')) { $traveling = $true; break }
   }
+  if (-not $traveling) {
+    foreach ($subSlot in $script:SubSlots.Values) {
+      if ($subSlot -and ($subSlot.phase -eq 'enter' -or $subSlot.phase -eq 'exit')) { $traveling = $true; break }
+    }
+  }
   $frameMs = 1000.0 / 8.0
   if ($traveling) {
     if ($script:DoorMode -ne 'opening' -and $script:DoorMode -ne 'open') {
@@ -479,6 +530,259 @@ function Update-DoorAnimation([double]$now) {
   if ($script:DoorImg) { $script:DoorImg.Source = $script:DoorFrames[$script:DoorFrame] }
 }
 
+function Get-StringHashUInt32([string]$text) {
+  $sha = [System.Security.Cryptography.SHA1]::Create()
+  try {
+    $digest = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($text))
+    return [BitConverter]::ToUInt32($digest, 0)
+  } finally { $sha.Dispose() }
+}
+
+function Get-IdlePersonality([string]$id) {
+  $names = @('wander', 'drink_water', 'nap_lounge', 'leave_door')
+  $index = [int]((Get-StringHashUInt32 ($id + ':personality')) % 4)
+  return $names[$index]
+}
+
+function Get-PathTotal($points) {
+  $total = 0.0
+  for ($j = 1; $j -lt $points.Count; $j++) {
+    $a = $points[$j - 1]; $b = $points[$j]
+    $total += [Math]::Sqrt([Math]::Pow([double]$b.x - [double]$a.x, 2) + [Math]::Pow([double]$b.y - [double]$a.y, 2))
+  }
+  return $total
+}
+
+function Render-IdleWhale([int]$i, [string]$animName, [double]$now, $pos, [bool]$flip, [string]$tip) {
+  $anim = $script:IdleAnims[$animName]
+  $frames = $script:IdleFrames[$animName]
+  $idx = [int]([Math]::Floor(($now + $i * 83.0) / (1000.0 / $anim.fps))) % $anim.frames
+  $img = $script:WhaleImgs[$i]
+  $img.Source = $frames[$idx]
+  $img.Visibility = [System.Windows.Visibility]::Visible
+  $img.Opacity = 1.0
+  $img.Opacity = 1.0
+  $img.ToolTip = $tip
+  if ($flip) { $img.RenderTransform = $script:FlipX } else { $img.RenderTransform = [System.Windows.Media.Transform]::Identity }
+  $left = (($pos.x - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
+  $top = (($pos.y - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+  Set-ImagePosition $img $left $top
+  [System.Windows.Controls.Panel]::SetZIndex($img, [int][Math]::Round($pos.y))
+  $script:ChairImgs[$i].Visibility = [System.Windows.Visibility]::Visible
+  $script:HatImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:OverlayImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:BubbleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:DotImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  Hide-Subwhales $i
+}
+
+function Render-SneakOutAt([int]$i, [double]$now, $pos, [bool]$flip, [string]$tip, [double]$opacity) {
+  $anim = $script:Animations['sneak_out']
+  $frames = $script:WhaleFrames['sneak_out']
+  $idx = [int]([Math]::Floor(($now + $i * 83.0) / (1000.0 / $anim.fps))) % $anim.frames
+  $img = $script:WhaleImgs[$i]
+  $img.Source = $frames[$idx]
+  $img.Visibility = [System.Windows.Visibility]::Visible
+  $img.Opacity = 1.0
+  $img.Opacity = $opacity
+  $img.ToolTip = $tip
+  if ($flip) { $img.RenderTransform = $script:FlipX } else { $img.RenderTransform = [System.Windows.Media.Transform]::Identity }
+  $left = (($pos.x - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
+  $top = (($pos.y - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+  Set-ImagePosition $img $left $top
+  [System.Windows.Controls.Panel]::SetZIndex($img, [int][Math]::Round($pos.y))
+  $script:ChairImgs[$i].Visibility = [System.Windows.Visibility]::Visible
+  $script:HatImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:OverlayImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:BubbleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:DotImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  Hide-Subwhales $i
+}
+
+function Get-IdleTripCurrentPos([int]$i, [double]$now) {
+  $trip = $script:IdleTrips[$i]
+  if (-not $trip) { return $null }
+  if ($trip.mode -eq 'stay') { return $trip.stayAt }
+  $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
+  if ($trip.mode -eq 'wander') {
+    $dist = $elapsed / 1000.0 * $script:IdleWalkSpeed
+    if (-not $trip.loop) {
+      if ($dist -lt [double]$trip.total) {
+        return (Get-PointAlong $trip.points ([double]$trip.total) ($dist / [double]$trip.total))
+      }
+      $wps = $script:WanderWaypoints
+      $loopPts = @($wps) + @($wps[0])
+      $trip.points = $loopPts
+      $trip.total = Get-PathTotal $loopPts
+      $trip.startedAt = $now
+      $trip.loop = $true
+      $dist = 0.0
+    }
+    if ([double]$trip.total -le 0) { return $trip.points[0] }
+    return (Get-PointAlong $trip.points ([double]$trip.total) (($dist / [double]$trip.total) % 1.0))
+  }
+  $duration = [double]$trip.duration
+  $p = if ($duration -gt 0) { [Math]::Min(1.0, $elapsed / $duration) } else { 1.0 }
+  return (Get-PointAlong $trip.points ([double]$trip.total) $p)
+}
+
+function Start-IdleTrip([int]$i, $seat, [double]$now) {
+  $personality = Get-IdlePersonality ([string]$seat.id)
+  if ($personality -eq 'leave_door') { return $false }
+  $station = $script:Stations[$i]
+  $from = @{ x = [double]$station.seatX; y = [double]$station.seatY }
+  if ($personality -eq 'wander') {
+    $points = @($from) + @($script:WanderWaypoints) + @($script:WanderWaypoints[0])
+    $total = Get-PathTotal $points
+    $trip = @{ mode = 'wander'; startedAt = $now; points = $points; total = $total; loop = $false }
+  } else {
+    if ($personality -eq 'drink_water') {
+      $dest = $script:WaterCoolerStand; $stayAnim = 'drink_water'; $label = '接水中'
+    } else {
+      $idx = [int]((Get-StringHashUInt32 ([string]$seat.id + ':nap')) % $script:NapSpots.Count)
+      $dest = $script:NapSpots[$idx]; $stayAnim = 'nap_lounge'; $label = '打盹中'
+    }
+    $destPoint = @{ x = [double]$dest.x; y = [double]$dest.y }
+    $points = @($from, $destPoint)
+    $total = Get-PathTotal $points
+    $trip = @{
+      mode = 'walk'; startedAt = $now; points = $points; total = $total
+      duration = [Math]::Max(100.0, ($total / $script:IdleWalkSpeed) * 1000.0)
+      stayAnim = $stayAnim; stayLabel = $label; stayAt = $destPoint
+    }
+  }
+  $script:IdleTrips[$i] = $trip
+  $seat.phase = 'away'
+  return $true
+}
+
+function Start-IdleReturn([int]$i, $seat, [double]$now) {
+  $trip = $script:IdleTrips[$i]
+  if (-not $trip) { return }
+  $cur = Get-IdleTripCurrentPos $i $now
+  if (-not $cur) { return }
+  $station = $script:Stations[$i]
+  $points = @($cur, @{ x = [double]$station.seatX; y = [double]$station.seatY })
+  $total = Get-PathTotal $points
+  $trip.mode = 'return'
+  $trip.points = $points
+  $trip.total = $total
+  $trip.startedAt = $now
+  $trip.duration = [Math]::Max(150.0, ($total / $script:IdleReturnSpeed) * 1000.0)
+  $seat.phase = 'return'
+}
+
+function Update-IdleTrip([int]$i, $seat, [double]$now) {
+  $trip = $script:IdleTrips[$i]
+  if (-not $trip) { return }
+  $item = $script:SessionById[$seat.id]
+  $title = if ($item -and $item.title) { [string]$item.title } else { '未命名会话' }
+  if ($trip.mode -eq 'stay') {
+    Render-IdleWhale $i ([string]$trip.stayAnim) $now $trip.stayAt $false "$($trip.stayLabel) · $title"
+    return
+  }
+  if ($trip.mode -eq 'wander') {
+    $pos = Get-IdleTripCurrentPos $i $now
+    $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
+    $dist = $elapsed / 1000.0 * $script:IdleWalkSpeed
+    $prog = if ([double]$trip.total -gt 0) {
+      if ($trip.loop) { ($dist / [double]$trip.total) % 1.0 } else { [Math]::Min(1.0, $dist / [double]$trip.total) }
+    } else { 0.0 }
+    $flip = Test-MovesLeft $trip.points ([double]$trip.total) $prog
+    Render-IdleWhale $i 'walk_idle' $now $pos $flip "闲逛中 · $title"
+    return
+  }
+  $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
+  $p = if ([double]$trip.duration -gt 0) { [Math]::Min(1.0, $elapsed / [double]$trip.duration) } else { 1.0 }
+  if ($trip.mode -eq 'walk') {
+    $pos = Get-PointAlong $trip.points ([double]$trip.total) $p
+    $flip = Test-MovesLeft $trip.points ([double]$trip.total) $p
+    Render-IdleWhale $i 'walk_idle' $now $pos $flip "$($trip.stayLabel) · $title"
+    if ($p -ge 1.0) { $trip.mode = 'stay'; $trip.stayAt = $trip.points[$trip.points.Count - 1] }
+    return
+  }
+  if ($trip.mode -eq 'return') {
+    if ($p -ge 1.0) {
+      $script:IdleTrips.Remove($i)
+      $seat.phase = 'at'
+      $script:Seats[$i].phase = 'at'
+      return
+    }
+    $pos = Get-PointAlong $trip.points ([double]$trip.total) $p
+    $flip = Test-MovesLeft $trip.points ([double]$trip.total) $p
+    Render-IdleWhale $i 'walk_idle' $now $pos $flip "回工位 · $title"
+  }
+}
+
+function Update-IdleLeave([int]$i, $seat, [double]$now) {
+  $trip = $script:IdleTrips[$i]
+  if (-not $trip) {
+    $script:Seats[$i] = $null
+    Hide-Seat $i
+    return
+  }
+  if ($trip.mode -ne 'leave') {
+    $cur = Get-IdleTripCurrentPos $i $now
+    if (-not $cur) {
+      $station = $script:Stations[$i]
+      $cur = @{ x = [double]$station.seatX; y = [double]$station.seatY }
+    }
+    $points = @($cur, @{ x = $script:SubEntranceX; y = $script:SubEntranceY })
+    $total = Get-PathTotal $points
+    $trip.mode = 'leave'
+    $trip.points = $points
+    $trip.total = $total
+    $trip.startedAt = $now
+    $trip.duration = [Math]::Max(150.0, ($total / $script:SubExitSpeed) * 1000.0)
+  }
+  $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
+  $p = if ([double]$trip.duration -gt 0) { [Math]::Min(1.0, $elapsed / [double]$trip.duration) } else { 1.0 }
+  if ($p -ge 1.0) {
+    $script:IdleTrips.Remove($i)
+    $script:Seats[$i] = $null
+    Hide-Seat $i
+    return
+  }
+  $item = $script:SessionById[$seat.id]
+  $title = if ($item -and $item.title) { [string]$item.title } else { '未命名会话' }
+  $pos = Get-PointAlong $trip.points ([double]$trip.total) $p
+  $flip = Test-MovesLeft $trip.points ([double]$trip.total) $p
+  $opacity = if ($p -lt 0.8) { 1.0 } else { [Math]::Max(0.0, (1.0 - $p) / 0.2) }
+  Render-SneakOutAt $i $now $pos $flip "下班中 · $title" $opacity
+}
+
+function Test-WorkingState([string]$st) {
+  return ($st -eq 'running' -or $st -eq 'approval' -or $st -eq 'question' -or $st -eq 'waiting')
+}
+
+function Update-QueueBadge {
+  if (-not $script:QueueBadge) { return }
+  $seatedSet = @{}
+  foreach ($s in $script:Seats) { if ($s) { $seatedSet[[string]$s.id] = $true } }
+  $waitingWorking = 0
+  foreach ($id in $script:ActiveIds) {
+    $sid = [string]$id
+    if ($seatedSet.ContainsKey($sid)) { continue }
+    $it = $script:SessionById[$sid]
+    if ($it -and (Test-WorkingState ([string]$it.state))) { $waitingWorking++ }
+  }
+  $show = $false
+  if ($waitingWorking -gt 0) {
+    $show = $true
+    foreach ($s in $script:Seats) {
+      if (-not $s -or $s.phase -ne 'at') { $show = $false; break }
+      $it = $script:SessionById[$s.id]
+      if (-not $it -or -not (Test-WorkingState ([string]$it.state))) { $show = $false; break }
+    }
+  }
+  if ($show) {
+    $script:QueueBadgeText.Text = "+$waitingWorking"
+    $script:QueueBadge.Visibility = [System.Windows.Visibility]::Visible
+  } else {
+    $script:QueueBadge.Visibility = [System.Windows.Visibility]::Collapsed
+  }
+}
+
 function Update-Simulation {
   param([double]$NowOverride = -1.0)
   $now = if ($NowOverride -ge 0.0) { $NowOverride } else { $script:Watch.Elapsed.TotalMilliseconds + $script:ClockOffsetMs }
@@ -488,8 +792,15 @@ function Update-Simulation {
   if ($dt -lt 0) { $dt = 0.0 }
   if ($dt -gt 200.0) { $dt = 200.0 }
 
-  $script:Seats = Reconcile-Seats $script:Seats $script:ActiveIds $script:Hydrated $now
+  $wasHydratedBefore = $script:Hydrated
+  $stateMap = @{}
+  foreach ($sess in $script:Sessions) { $stateMap[[string]$sess.id] = [string]$sess.state }
+  $script:Seats = Reconcile-Seats $script:Seats $script:ActiveIds $script:Hydrated $now $stateMap
+  $script:SubBootstrapTick = -not $wasHydratedBefore
   $script:Hydrated = $true
+  Update-QueueBadge
+  $activeSetNow = @{}
+  foreach ($aid in $script:ActiveIds) { $activeSetNow[[string]$aid] = $true }
 
   for ($i = 0; $i -lt 6; $i++) {
     $seat = $script:Seats[$i]
@@ -497,6 +808,26 @@ function Update-Simulation {
     $phase = $seat.phase
     $key = "$i|$($seat.id)|$phase"
     $station = $script:Stations[$i]
+
+    if ($phase -eq 'away' -or $phase -eq 'return') {
+      if (-not $script:IdleTrips.ContainsKey($i)) { Hide-Seat $i; continue }
+      $itemAway = $script:SessionById[$seat.id]
+      if (-not $itemAway) {
+        $seat.phase = 'out'
+        $script:Seats[$i].phase = 'out'
+        Update-IdleLeave $i $seat $now
+        continue
+      }
+      if ($phase -eq 'away' -and $activeSetNow.ContainsKey([string]$seat.id)) {
+        Start-IdleReturn $i $seat $now
+      }
+      Update-IdleTrip $i $seat $now
+      continue
+    }
+    if ($phase -eq 'out' -and $script:IdleTrips.ContainsKey($i)) {
+      Update-IdleLeave $i $seat $now
+      continue
+    }
 
     if ($phase -eq 'in' -or $phase -eq 'out') {
       # An arriving whale must wait until the sliding door has reached its
@@ -541,6 +872,10 @@ function Update-Simulation {
       if ($remain -le 0.0) {
         $script:Cooldown.Remove($key)
         $script:PhaseStarts.Remove($key)
+        if (Start-IdleTrip $i $seat $now) {
+          Update-IdleTrip $i $seat $now
+          continue
+        }
         $script:Seats[$i] = @{ id = $seat.id; phase = 'out' }
         $script:PhaseStarts["$i|$($seat.id)|out"] = $now
         $flip = Test-MovesLeft $station.revPath $station.total 0.0
@@ -567,25 +902,42 @@ function Hide-Seat([int]$i) {
   $script:WhaleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:WhaleImgs[$i].ToolTip = $null
   $script:WhaleImgs[$i].RenderTransform = [System.Windows.Media.Transform]::Identity
+  $script:WhaleImgs[$i].Opacity = 1.0
   $script:HatImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:HatImgs[$i].ToolTip = $null
   $script:ChairImgs[$i].Visibility = [System.Windows.Visibility]::Visible
   $script:OverlayImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:BubbleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:DotImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:IdleTrips.Remove($i)
   Hide-Subwhales $i
+}
+
+function Set-SubImagePosition($img, [double]$cx, [double]$cy) {
+  $l = (($cx - $script:SubPivotX * $script:SubScale) - $script:CropX) * $script:S
+  $t = (($cy - $script:SubPivotY * $script:SubScale) - $script:CropY) * $script:S
+  Set-ImagePosition $img $l $t
+}
+
+function Set-SubFrame($subImg, [string]$animName, [double]$now, [int]$slotKey) {
+  $subAnim = $script:SubAnims[$animName]
+  $childFrames = $script:SubFrames[$animName]
+  $subIdx = [int]([Math]::Floor(($now + $slotKey * 37.0) / (1000.0 / $subAnim.fps))) % $subAnim.frames
+  $subImg.Source = $childFrames[$subIdx]
+}
+
+function Clear-SubSlot([int]$slotKey) {
+  $subImg = $script:SubImgs[$slotKey]
+  $subImg.Visibility = [System.Windows.Visibility]::Collapsed
+  $subImg.Opacity = 1.0
+  $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
+  Set-SubImagePosition $subImg $script:SubBaseX[$slotKey] $script:SubBaseY[$slotKey]
+  $script:SubSlots.Remove($slotKey)
 }
 
 function Hide-Subwhales([int]$i) {
   for ($j = 0; $j -lt 4; $j++) {
-    $slotKey = $i * 4 + $j
-    $subImg = $script:SubImgs[$slotKey]
-    $subImg.Visibility = [System.Windows.Visibility]::Collapsed
-    $subImg.Opacity = 1.0
-    $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
-    Set-ImagePosition $subImg $script:SubBaseLeft[$slotKey] $script:SubBaseTop[$slotKey]
-    $script:SubSlotIds[$slotKey] = ''
-    $script:SubLeaving.Remove($slotKey)
+    Clear-SubSlot ($i * 4 + $j)
   }
 }
 
@@ -595,83 +947,133 @@ function Render-Subwhales([int]$i, $item, [double]$now) {
   if ($item -and $item.subagents) {
     foreach ($sub in @($item.subagents)) {
       if (-not $sub -or -not $sub.id) { continue }
-      $subId = [string]$sub.id
-      $subState = [string]$sub.state
-      if ($script:SubAnims.ContainsKey($subState) -and -not $activeById.ContainsKey($subId)) {
-        $activeById[$subId] = $subState
-        $desiredOrder += $subId
+      $wantId = [string]$sub.id
+      $wantState = [string]$sub.state
+      # Only working children are driven by the live payload. done/exit_run
+      # are short local lifecycle phases after the child leaves the payload.
+      if ($wantState -ne 'typing' -and $wantState -ne 'waiting_approval') { continue }
+      if (-not $activeById.ContainsKey($wantId)) {
+        $activeById[$wantId] = $wantState
+        $desiredOrder += $wantId
       }
     }
   }
   $present = @{}
   for ($j = 0; $j -lt 4; $j++) {
-    $slotId = [string]$script:SubSlotIds[$i * 4 + $j]
-    if ($slotId) { $present[$slotId] = $true }
+    $slot = $script:SubSlots[$i * 4 + $j]
+    if ($slot -and $slot.id) { $present[[string]$slot.id] = $true }
   }
   for ($j = 0; $j -lt 4; $j++) {
     $slotKey = $i * 4 + $j
     $subImg = $script:SubImgs[$slotKey]
-    $slotId = [string]$script:SubSlotIds[$slotKey]
-    if (-not $slotId) {
+    $slot = $script:SubSlots[$slotKey]
+    if (-not $slot) {
       # A newly arrived active child takes the first empty slot.
       $nextId = ''
       foreach ($wantedId in $desiredOrder) {
         if (-not $present.ContainsKey($wantedId)) { $nextId = $wantedId; break }
       }
-      if ($nextId) {
-        $script:SubSlotIds[$slotKey] = $nextId
-        $present[$nextId] = $true
-        $slotId = $nextId
-      }
-    }
-    if ($slotId -and $activeById.ContainsKey($slotId)) {
-      $subState = [string]$activeById[$slotId]
-      $subAnim = $script:SubAnims[$subState]
-      $childFrames = $script:SubFrames[$subState]
-      $subIdx = [int]([Math]::Floor(($now + $slotKey * 37.0) / (1000.0 / $subAnim.fps))) % $subAnim.frames
-      $subImg.Source = $childFrames[$subIdx]
-      $subImg.Opacity = 1.0
-      $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
-      Set-ImagePosition $subImg $script:SubBaseLeft[$slotKey] $script:SubBaseTop[$slotKey]
-      $subImg.Visibility = [System.Windows.Visibility]::Visible
-      $script:SubLeaving.Remove($slotKey)
-      continue
-    }
-    if ($slotId) {
-      # The child stopped running/waiting: scurry toward the office door and fade out.
-      if (-not $script:SubLeaving.ContainsKey($slotKey)) { $script:SubLeaving[$slotKey] = $now }
-      $elapsed = $now - [double]$script:SubLeaving[$slotKey]
-      if ($elapsed -lt $script:SubLeaveMs) {
-        $p = [Math]::Max(0.0, [Math]::Min(1.0, $elapsed / $script:SubLeaveMs))
-        $eased = $p * $p
-        $curLeft = [double]$script:SubBaseLeft[$slotKey] + ([double]$script:SubExitLeft - [double]$script:SubBaseLeft[$slotKey]) * $eased
-        $curTop = [double]$script:SubBaseTop[$slotKey] + ([double]$script:SubExitTop - [double]$script:SubBaseTop[$slotKey]) * $eased - [Math]::Sin($p * [Math]::PI) * 4.0
-        $leaveAnim = $script:SubAnims['typing']
-        $leaveFrames = $script:SubFrames['typing']
-        $leaveIdx = [int]([Math]::Floor(($now + $slotKey * 37.0) / (1000.0 / ($leaveAnim.fps * 1.5)))) % $leaveAnim.frames
-        $subImg.Source = $leaveFrames[$leaveIdx]
-        $subImg.Opacity = if ($p -lt 0.65) { 1.0 } else { [Math]::Max(0.0, (1.0 - $p) / 0.35) }
-        # Sub-whale frames face right (toward their laptop). Face the direction
-        # of travel while heading to the door, otherwise they moonwalk.
-        if ([double]$script:SubExitLeft -lt [double]$script:SubBaseLeft[$slotKey]) {
-          $subImg.RenderTransform = $script:FlipX
-        } else {
-          $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
-        }
-        Set-ImagePosition $subImg $curLeft $curTop
-        $subImg.Visibility = [System.Windows.Visibility]::Visible
-      } else {
+      if (-not $nextId) {
         $subImg.Visibility = [System.Windows.Visibility]::Collapsed
         $subImg.Opacity = 1.0
         $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
-        Set-ImagePosition $subImg $script:SubBaseLeft[$slotKey] $script:SubBaseTop[$slotKey]
-        $script:SubSlotIds[$slotKey] = ''
-        $script:SubLeaving.Remove($slotKey)
+        continue
+      }
+      $present[$nextId] = $true
+      $slot = @{
+        id = $nextId; phase = 'active'; state = [string]$activeById[$nextId]; startedAt = $now
+        fromX = 0.0; fromY = 0.0; toX = 0.0; toY = 0.0; duration = 0.0
+      }
+      if (-not $script:SubBootstrapTick) {
+        # Existing children are shown in place on the first hydration tick;
+        # children dispatched later run in from the door at 280 px/s.
+        $slot.phase = 'enter'
+        $slot.fromX = $script:SubEntranceX
+        $slot.fromY = $script:SubEntranceY
+        $slot.toX = [double]$script:SubBaseX[$slotKey]
+        $slot.toY = [double]$script:SubBaseY[$slotKey]
+        $dist = [Math]::Sqrt([Math]::Pow($slot.toX - $slot.fromX, 2) + [Math]::Pow($slot.toY - $slot.fromY, 2))
+        $slot.duration = [Math]::Max(120.0, ($dist / $script:SubEnterSpeed) * 1000.0)
+      }
+      $script:SubSlots[$slotKey] = $slot
+    }
+
+    $slotId = [string]$slot.id
+    if ($activeById.ContainsKey($slotId)) {
+      $slot.state = [string]$activeById[$slotId]
+      if ($slot.phase -eq 'enter') {
+        $elapsed = $now - [double]$slot.startedAt
+        if ($elapsed -lt [double]$slot.duration) {
+          $p = [Math]::Max(0.0, [Math]::Min(1.0, $elapsed / [double]$slot.duration))
+          $x = [double]$slot.fromX + ([double]$slot.toX - [double]$slot.fromX) * $p
+          $y = [double]$slot.fromY + ([double]$slot.toY - [double]$slot.fromY) * $p
+          Set-SubFrame $subImg 'enter_run' $now $slotKey
+          $subImg.Opacity = 1.0
+          if ([double]$slot.toX -lt [double]$slot.fromX) { $subImg.RenderTransform = $script:FlipX } else { $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity }
+          Set-SubImagePosition $subImg $x $y
+          $subImg.Visibility = [System.Windows.Visibility]::Visible
+          continue
+        }
+      }
+      # Active (again): typing or waiting_approval, sitting on the floor spot.
+      $slot.phase = 'active'
+      Set-SubFrame $subImg ([string]$slot.state) $now $slotKey
+      $subImg.Opacity = 1.0
+      $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
+      Set-SubImagePosition $subImg $script:SubBaseX[$slotKey] $script:SubBaseY[$slotKey]
+      $subImg.Visibility = [System.Windows.Visibility]::Visible
+      continue
+    }
+
+    # The child is no longer typing/waiting: brief happy done, then exit_run.
+    if ($slot.phase -eq 'active' -or $slot.phase -eq 'enter') {
+      if ($slot.phase -eq 'enter') {
+        $elapsed = $now - [double]$slot.startedAt
+        $p = [Math]::Max(0.0, [Math]::Min(1.0, $elapsed / [double]$slot.duration))
+        $slot.fromX = [double]$slot.fromX + ([double]$slot.toX - [double]$slot.fromX) * $p
+        $slot.fromY = [double]$slot.fromY + ([double]$slot.toY - [double]$slot.fromY) * $p
+      } else {
+        $slot.fromX = [double]$script:SubBaseX[$slotKey]
+        $slot.fromY = [double]$script:SubBaseY[$slotKey]
+      }
+      $slot.phase = 'done'
+      $slot.startedAt = $now
+    }
+    if ($slot.phase -eq 'done') {
+      $elapsed = $now - [double]$slot.startedAt
+      if ($elapsed -lt $script:SubDoneMs) {
+        Set-SubFrame $subImg 'done' $now $slotKey
+        $subImg.Opacity = 1.0
+        $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
+        Set-SubImagePosition $subImg ([double]$slot.fromX) ([double]$slot.fromY)
+        $subImg.Visibility = [System.Windows.Visibility]::Visible
+        continue
+      }
+      $slot.phase = 'exit'
+      $slot.startedAt = $now
+      $slot.toX = $script:SubEntranceX
+      $slot.toY = $script:SubEntranceY
+      $dist = [Math]::Sqrt([Math]::Pow($slot.toX - $slot.fromX, 2) + [Math]::Pow($slot.toY - $slot.fromY, 2))
+      $slot.duration = [Math]::Max(150.0, ($dist / $script:SubExitSpeed) * 1000.0)
+    }
+    if ($slot.phase -eq 'exit') {
+      $elapsed = $now - [double]$slot.startedAt
+      if ($elapsed -lt [double]$slot.duration) {
+        $p = [Math]::Max(0.0, [Math]::Min(1.0, $elapsed / [double]$slot.duration))
+        $eased = $p * $p
+        $x = [double]$slot.fromX + ([double]$slot.toX - [double]$slot.fromX) * $eased
+        $y = [double]$slot.fromY + ([double]$slot.toY - [double]$slot.fromY) * $eased - [Math]::Sin($p * [Math]::PI) * 4.0
+        Set-SubFrame $subImg 'exit_run' $now $slotKey
+        $subImg.Opacity = if ($p -lt 0.75) { 1.0 } else { [Math]::Max(0.0, (1.0 - $p) / 0.25) }
+        if ([double]$slot.toX -lt [double]$slot.fromX) { $subImg.RenderTransform = $script:FlipX } else { $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity }
+        Set-SubImagePosition $subImg $x $y
+        $subImg.Visibility = [System.Windows.Visibility]::Visible
+      } else {
+        Clear-SubSlot $slotKey
       }
       continue
     }
-    $subImg.Visibility = [System.Windows.Visibility]::Collapsed
-    $subImg.Opacity = 1.0
+    Clear-SubSlot $slotKey
   }
 }
 
@@ -1012,10 +1414,12 @@ $script:WhaleImgs = @()
 $script:ChairImgs = @()
 $script:HatImgs = @()
 $script:SubImgs = @()
-$script:SubBaseLeft = @()
-$script:SubBaseTop = @()
-$script:SubSlotIds = @('', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '')
-$script:SubLeaving = @{}
+$script:SubBaseX = @()
+$script:SubBaseY = @()
+$script:SubSlots = @{}
+$script:SubBootstrapTick = $false
+$script:IdleTrips = @{}
+$script:IdleFrames = @{}
 $script:OverlayImgs = @()
 $script:BubbleImgs = @()
 $script:DotImgs = @()
@@ -1028,6 +1432,8 @@ $script:BgImage = $null
 $script:ThemeMenuEntries = @()
 $script:TipBorder = $null
 $script:TipText = $null
+$script:QueueBadge = $null
+$script:QueueBadgeText = $null
 $script:Timer = $null
 $script:Seats = @($null, $null, $null, $null, $null, $null)
 $script:Sessions = @()
@@ -1097,6 +1503,7 @@ try {
   $doorPath = Join-Path $AssetsDir 'door_anim.png'
   $hatsPath = Join-Path $AssetsDir 'hats_spritesheet.png'
   $subPath = Join-Path $AssetsDir 'sub_whale_spritesheet.png'
+  $idlePath = Join-Path $AssetsDir 'whale_idle_spritesheet.png'
   # Clone through a non-locking stream so hot-swapping pet assets never hits a file lock.
   $bgStream = New-Object System.IO.FileStream($bgPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
   try {
@@ -1112,6 +1519,7 @@ try {
   $doorSheet = Load-Bitmap $doorPath
   $hatsSheet = Load-Bitmap $hatsPath
   $subSheet = Load-Bitmap $subPath
+  $idleSheet = Load-Bitmap $idlePath
 
   $bgImage = New-Object System.Windows.Controls.Image
   $bgImage.Source = $bgSheet
@@ -1183,12 +1591,18 @@ try {
     }
     $script:SubFrames[$subName] = $frameList
   }
+  foreach ($idleName in $script:IdleAnims.Keys) {
+    $idleAnim = $script:IdleAnims[$idleName]
+    $idleList = @()
+    for ($f = 0; $f -lt $idleAnim.frames; $f++) {
+      $idleList += New-Crop $idleSheet ($f * 40) ($idleAnim.row * 40) 40 40
+    }
+    $script:IdleFrames[$idleName] = $idleList
+  }
 
   $whaleSize = 40.0 * $script:WhaleScale * $script:S
   $subW = 28.0 * $script:SubScale * $script:S
   $subH = 24.0 * $script:SubScale * $script:S
-  $script:SubExitLeft = (($script:SubExitX - $script:SubPivotX * $script:SubScale) - $script:CropX) * $script:S
-  $script:SubExitTop = (($script:SubExitY - $script:SubPivotY * $script:SubScale) - $script:CropY) * $script:S
   $overlayW = 80.0 * $script:S
   $overlayH = 90.0 * $script:S
   $effectDisplay = $script:EffectSize * $script:EffectScale * $script:S
@@ -1276,11 +1690,11 @@ try {
       $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
       [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($subImg, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
       $subOff = $script:SubFloorOffsets[$j]
-      $subLeft = (($station.seatX + [double]$subOff.x - $script:SubPivotX * $script:SubScale) - $script:CropX) * $script:S
-      $subTop = (($station.seatY + [double]$subOff.y - $script:SubPivotY * $script:SubScale) - $script:CropY) * $script:S
-      $script:SubBaseLeft += $subLeft
-      $script:SubBaseTop += $subTop
-      Set-ImagePosition $subImg $subLeft $subTop
+      $subCX = $station.seatX + [double]$subOff.x
+      $subCY = $station.seatY + [double]$subOff.y
+      $script:SubBaseX += $subCX
+      $script:SubBaseY += $subCY
+      Set-SubImagePosition $subImg $subCX $subCY
       [System.Windows.Controls.Panel]::SetZIndex($subImg, [int][Math]::Round($station.seatY + [double]$subOff.y))
       [void]$canvas.Children.Add($subImg)
       $script:SubImgs += $subImg
@@ -1310,6 +1724,33 @@ try {
   [void]$canvas.Children.Add($tipBorder)
   $script:TipBorder = $tipBorder
   $script:TipText = $tipText
+
+  # v2.1 overflow badge: shown beside the door when all six seats are busy
+  # with working whales and additional working sessions are queued.
+  $queueBadge = New-Object System.Windows.Controls.Border
+  $queueBadge.Background = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(240, 245, 158, 11))
+  $queueBadge.BorderBrush = [System.Windows.Media.Brushes]::White
+  $queueBadge.BorderThickness = New-Object System.Windows.Thickness(1.5)
+  $queueBadge.CornerRadius = New-Object System.Windows.CornerRadius(10)
+  $queueBadge.Padding = New-Object System.Windows.Thickness(6, 1, 6, 1)
+  $queueBadge.MinWidth = 26.0
+  $queueBadge.IsHitTestVisible = $false
+  $queueBadge.Visibility = [System.Windows.Visibility]::Collapsed
+  $queueBadgeText = New-Object System.Windows.Controls.TextBlock
+  $queueBadgeText.Text = '+1'
+  $queueBadgeText.Foreground = [System.Windows.Media.Brushes]::White
+  $queueBadgeText.FontFamily = New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI')
+  $queueBadgeText.FontWeight = [System.Windows.FontWeights]::Bold
+  $queueBadgeText.FontSize = 11.0
+  $queueBadgeText.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+  $queueBadgeText.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $queueBadge.Child = $queueBadgeText
+  [System.Windows.Controls.Canvas]::SetLeft($queueBadge, ((606.0 - $script:CropX) * $script:S))
+  [System.Windows.Controls.Canvas]::SetTop($queueBadge, ((275.0 - $script:CropY) * $script:S))
+  [System.Windows.Controls.Panel]::SetZIndex($queueBadge, 1500)
+  [void]$canvas.Children.Add($queueBadge)
+  $script:QueueBadge = $queueBadge
+  $script:QueueBadgeText = $queueBadgeText
 
   $window.ContextMenu = $null
   $menu = New-Object System.Windows.Controls.ContextMenu
@@ -1450,11 +1891,31 @@ try {
     }
     if ($DebugLeaveAtMs -ge 0.0) {
       # Test hook: take a snapshot after every sub-agent has finished, then
-      # advance the clock by DebugLeaveAtMs to inspect the scurry-away frames.
+      # advance the clock by DebugLeaveAtMs. Step through the done -> exit
+      # transition at SubDoneMs so a single large jump still starts exit_run
+      # at the proper moment.
       foreach ($sessionItem in $script:Sessions) { $sessionItem.subagents = @() }
       Update-Simulation -NowOverride $debugNow
       if ($DebugLeaveAtMs -gt 0.0) {
-        Update-Simulation -NowOverride ($debugNow + $DebugLeaveAtMs)
+        $stepDone = if ($DebugLeaveAtMs -gt $script:SubDoneMs) { $script:SubDoneMs } else { $DebugLeaveAtMs }
+        Update-Simulation -NowOverride ($debugNow + $stepDone)
+        if ($DebugLeaveAtMs -gt $stepDone) {
+          Update-Simulation -NowOverride ($debugNow + $DebugLeaveAtMs)
+        }
+      }
+      # Let the sliding door finish closing after the last exit_run so the
+      # final frame can be compared pixel-for-pixel with a no-sub baseline.
+      Update-Simulation -NowOverride ($debugNow + $DebugLeaveAtMs + 200.0)
+    }
+    if ($DebugIdleAfterMs -ge 0.0) {
+      # Test hook: turn every demo session idle, let the 20s cooldown elapse
+      # in 200ms ticks, then advance DebugIdleAfterMs into the idle excursion.
+      foreach ($sessionItem in $script:Sessions) { $sessionItem.state = 'idle' }
+      $script:ActiveIds = @()
+      Update-Simulation -NowOverride $debugNow
+      $idleSteps = [int][Math]::Ceiling($DebugIdleAfterMs / 200.0)
+      for ($step = 1; $step -le $idleSteps; $step++) {
+        Update-Simulation -NowOverride ($debugNow + $step * 200.0)
       }
     }
     $canvas.Measure((New-Object System.Windows.Size($script:W, $script:H)))

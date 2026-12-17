@@ -3,6 +3,8 @@
  * Web half (live Session state in, "open Session" commands out) and launches
  * the always-on-top, borderless desktop-pet window outside the DSH window.
  * (v2.0.0 assets: default + Christmas / Lunar New Year / Halloween offices,
+ * v2.1.0 assets: off-duty whale personalities, full sub-whale enter/done/exit
+ * lifecycle, seventh-session eviction priorities and a +N queue badge,
  * a per-pixel-alpha layered window for smooth anti-aliased office edges,
  * nine hat styles (including going bare-headed) that follow each whale frame's measured head bob/sway,
  * sub-agent baby whales with laptops, standalone empty
