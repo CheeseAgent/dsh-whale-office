@@ -1,6 +1,6 @@
 # 鲸鱼工位 · 桌面宠物
 
-浮在 DSH 窗口之外的像素鲸鱼办公室桌宠（插件代码 v0.1.2，素材：DSH Pixel Whale Office Assets v2.0.0）。它是一个独立的、无边框、置顶、不占任务栏的 Windows 窗口；背景按办公室轮廓镂空，透明处鼠标可直接点到后面的桌面或其它窗口。
+浮在 DSH 窗口之外的像素鲸鱼办公室桌宠（插件代码 v0.1.3，素材：DSH Pixel Whale Office Assets v2.0.0）。它是一个独立的、无边框、置顶、不占任务栏的 Windows 窗口；背景按办公室轮廓镂空，透明处鼠标可直接点到后面的桌面或其它窗口。
 
 ## 架构
 
@@ -20,7 +20,7 @@
 
 - **4 套办公室背景**（全部 1344×756 RGBA 透明，alpha 包围盒同为 (201,35)–(1141,723)，坐标零偏移）：默认 `office_bg.png`、圣诞 `office_bg_christmas.png`（彩灯、花环、雪天、圣诞树）、春节 `office_bg_lunar_new_year.png`（红灯笼、福字、金桔树）、万圣节 `office_bg_halloween.png`（紫橙灯串、蛛网、蝙蝠、南瓜灯）。桌宠按 alpha 包围盒分别裁成 940×688 的 `*_cutout.png`，启动时按日期自动选择：圣诞 12/18–12/27、万圣节 10/25–11/02、春节按中国农历腊月廿八至正月十五（`ChineseLunisolarCalendar`），其余默认。右键 → **主题** 可手动切换并写入 `%LOCALAPPDATA%\dsh-whale-pet\theme.txt`；选“自动（按节日）”恢复日期规则。窗口轮廓与坐标四套完全一致，所以切换主题不需要重建窗口形状。
 - **会话专属帽子** `hats_spritesheet.png`（320×40，8 个 40×40 帧，4.2×，枢轴 (20,32)）：索引顺序 `santa, lunar_cap, witch, crown, propeller, hard_hat, chef, sprout`，另加第 9 种 `none`（素颜，不绘制帽子）。`hatIndex = SHA1(sessionId)` 首个 uint32 `% 9`；0–7 对应上述 8 顶帽子，8 为 `none`，同一会话永远同一造型；帽子在第 0/5 行跑动时也按 `per_animation_head_offset_native`（enter 0,14 / sneak_out 0,18）对齐头部，落座/等审批/摸鱼/玩一会儿按 `typing (4,-2)`、`waiting_approval/slacking/cooldown_play (0,2)` 偏移绘制在鲸鱼帧之后。**逐帧跟头**：从 `whale_spritesheet.png` 每帧亮蓝头部区域量得相对第 0 帧的偏移（精灵像素，乘 4.2 换算为原生坐标），加到上述基础偏移上：`typing` 第 2 帧右移 0.5、下移 1；`waiting_approval` 第 1 帧上移 1；`slacking` 按 0,-1,-1,0,+1,0 左右摇摆并带 1 像素上下起伏；`cooldown_play` 第 1/3 帧上移 1；`enter_run` 为 (0,0),(1,-2),(2,0),(1,3)；`sneak_out` 为 (0,0),(-1,0),(0,1),(1,0)。鲸鱼向左走被水平翻转时，帽子的基础偏移和逐帧横向偏移一起取反并翻转图帧，继续贴在头上。
-- **子代理小鲸鱼** `sub_whale_spritesheet.png`（112×48，28×24 帧 ×3.4×，枢轴 (14,18)）：每个父会话最多带 4 只，围在父工位地板的 4 个偏移点（v0.1.2 收紧到父桌脚边）：(-56,20)、(54,18)、(-38,44)、(40,42)。`typing` 用第 0 行 4 帧 8fps（敲发光小笔记本）；`done` 用第 1 行第 0–1 列 2 帧 2fps（合上电脑打盹）；`waiting_approval` 用第 1 行第 2–3 列 2 帧 4fps（举红色 `!`）。
+- **子代理小鲸鱼** `sub_whale_spritesheet.png`（112×48，28×24 帧 ×3.4×，枢轴 (14,18)）：每个父会话最多带 4 只，围在父工位地板的 4 个偏移点（v0.1.2 收紧到父桌脚边）：(-56,20)、(54,18)、(-38,44)、(40,42)。`typing` 用第 0 行 4 帧 8fps（敲发光小笔记本）；`waiting_approval` 用第 1 行第 2–3 列 2 帧 4fps（举红色 `!`）；`done`（第 1 行第 0–1 列打盹）不再是活动状态。**v0.1.3 起子代理完工即跑走**：`client.js` 不再把 `completionUnread` 子代理发布为 `done`，Host 白名单也只接收 `typing` / `waiting_approval`；桌宠为每个工位维护 4 个按子代理 id 固定的槽位，某个 id 从列表消失后，该槽位保留 900ms 退场动画：复用第 0 行跑步帧（12fps）沿抛物线朝办公室门口入口 (470,372) 加速小跑，65% 后开始淡出，900ms 后隐藏并清槽。新来的子代理只会填进空槽，不会导致已有小鲸鱼换位；同一 id 恢复运行可取消退场。若状态中意外收到旧的 `done`，也按“已完工”处理触发退场，绝不停在原地打盹。
 - **子代理数据来源**：Web 半遍历 DSH 会话列表中的 `origin === 'subagent'` 条目（`parentId` 指向父会话；`sessionStatus` 的 `running` / `pendingInteraction` / `completionUnread` 决定状态为 `typing` / `waiting_approval` / `done`），同一父会话按更新时间排序取前 4 只随父会话发布；Host 清洗后写入状态文件。父鲸鱼出现或逗留时小鲸鱼在工位旁，父鲸鱼移动/离席或小鲸鱼空闲时收起。
 
 ## 玻璃大门动画
@@ -80,6 +80,6 @@ v1.3.0 鲸鱼表为 240×240（6 列 × 6 行，40×40 帧），`native_render_s
 - 实时会话状态由 DSH 的 Web 渲染进程发布；如果 DSH 把窗口完全关闭到不再渲染页面，桌宠会保留最后一次状态（窗口仍在桌面）；重新打开 DSH 页面后自动恢复同步。Host 进程退出时桌宠随之退出。
 - 状态文件与桥接日志位于系统临时目录（`dsh-whale-pet-*.json`、`dsh-whale-pet-host.log`）；桌宠日志同一个 host 文件。临时文件随插件卸载/退出清理。
 - 门动画只在有鲸鱼 `in`/`out` 时播放；`door_anim.png` 的 Frame 0 是透明的，关闭状态实际显示的是 `office_bg.png` 里原本画着的玻璃门。
-- 节日主题自动切换只在启动时解析一次日期；手动主题选择跨启动保留。子代理小鲸鱼只显示运行中、等待审批或完工未读的子代理，空闲后收起；父会话不在前排 6 席之一时，其子代理也不单独显示。
+- 节日主题自动切换只在启动时解析一次日期；手动主题选择跨启动保留。子代理小鲸鱼只显示运行中或等待审批的子代理；子代理完工后 900ms 内跑向门口并淡出，空闲/被丢弃的也收起；父会话不在前排 6 席之一时，其子代理也不单独显示。测试：`tests/run.test.mjs`（29 例）与 `tests/pet-tests.ps1`（10 例，含固定时钟的 WPF 渲染回归）。
 - 仅支持 Windows（WPF + PowerShell 5.1）；系统开启减少动效时桌宠目前不额外降级动画（WPF 帧动画仍运行）。
 - `pet/desktop-pet.ps1` 必须以 UTF-8 BOM 保存，供 Windows PowerShell 5.1 正确解析中文。

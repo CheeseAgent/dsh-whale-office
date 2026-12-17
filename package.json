@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-whale-office",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "license": "MIT",
   "homepage": "https://github.com/CheeseAgent/dsh-whale-office#readme",
@@ -21,6 +21,11 @@
   ],
   "description": "A borderless, desktop-level pixel-art whale office pet (assets v2.0.0): six swivel-chair desks show running, waiting for approval, finished-unread and idle sessions, with hashed hats, sub-agent baby whales, animated monitors, empty chairs, a sliding glass door and seasonal holiday offices; sits outside the DSH window, draggable, always on top.",
   "type": "module",
+  "scripts": {
+    "test": "node --test tests/run.test.mjs && powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tests/pet-tests.ps1",
+    "test:node": "node --test tests/run.test.mjs",
+    "test:pet": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tests/pet-tests.ps1"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -39,7 +44,8 @@
     "icon.png",
     "LICENSE",
     "docs",
-    "README.md"
+    "README.md",
+    "tests"
   ],
   "dsh": {
     "bundle": {

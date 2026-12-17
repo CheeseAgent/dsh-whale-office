@@ -22,7 +22,7 @@ const PET_DIR = path.join(HERE, 'pet')
 const PET_SCRIPT = path.join(PET_DIR, 'desktop-pet.ps1')
 const PORTS = Array.from({ length: 14 }, (_, index) => 39527 + index)
 const KNOWN_STATES = new Set(['approval', 'question', 'waiting', 'running', 'done', 'failed', 'idle'])
-const KNOWN_SUB_STATES = new Set(['typing', 'done', 'waiting_approval'])
+const KNOWN_SUB_STATES = new Set(['typing', 'waiting_approval'])
 const LOG_FILE = path.join(os.tmpdir(), 'dsh-whale-pet-host.log')
 const MAX_BODY = 256 * 1024
 
@@ -34,7 +34,7 @@ function log(message) {
   }
 }
 
-function sanitizeSessions(input) {
+export function sanitizeSessions(input) {
   if (!Array.isArray(input)) return []
   const out = []
   for (let i = 0; i < input.length && out.length < 100; i++) {
@@ -51,8 +51,8 @@ function sanitizeSessions(input) {
         const sub = item.subagents[j]
         if (!sub || typeof sub !== 'object') continue
         if (typeof sub.id !== 'string' || sub.id.length === 0 || sub.id.length > 200) continue
-        const subState = KNOWN_SUB_STATES.has(sub.state) ? sub.state : 'done'
-        subagents.push({ id: sub.id, state: subState })
+        if (!KNOWN_SUB_STATES.has(sub.state)) continue
+        subagents.push({ id: sub.id, state: sub.state })
       }
       if (subagents.length) entry.subagents = subagents
     }

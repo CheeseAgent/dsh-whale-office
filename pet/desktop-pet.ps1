@@ -6,7 +6,9 @@
   [Parameter(Mandatory = $true)][string]$AssetsDir,
   [string]$LogFile = '',
   [string]$DebugRenderPath = '',
-  [switch]$DebugTravel
+  [switch]$DebugTravel,
+  [double]$DebugLeaveAtMs = -1.0,
+  [double]$DebugNowMs = -1.0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -75,9 +77,11 @@ $script:HatFrameDeltas = @{
 $script:SubScale = 3.4
 $script:SubPivotX = 14.0
 $script:SubPivotY = 18.0
+$script:SubLeaveMs = 900.0
+$script:SubExitX = 470.0
+$script:SubExitY = 372.0
 $script:SubAnims = @{
   typing           = @{ row = 0; col_start = 0; frames = 4; fps = 8.0 }
-  done             = @{ row = 1; col_start = 0; frames = 2; fps = 2.0 }
   waiting_approval = @{ row = 1; col_start = 2; frames = 2; fps = 4.0 }
 }
 $script:SubFloorOffsets = @(
@@ -476,7 +480,8 @@ function Update-DoorAnimation([double]$now) {
 }
 
 function Update-Simulation {
-  $now = $script:Watch.Elapsed.TotalMilliseconds
+  param([double]$NowOverride = -1.0)
+  $now = if ($NowOverride -ge 0.0) { $NowOverride } else { $script:Watch.Elapsed.TotalMilliseconds + $script:ClockOffsetMs }
   if (-not $script:StateLoaded) { return }
   $dt = $now - $script:LastTickMs
   $script:LastTickMs = $now
@@ -573,27 +578,90 @@ function Hide-Seat([int]$i) {
 
 function Hide-Subwhales([int]$i) {
   for ($j = 0; $j -lt 4; $j++) {
-    $script:SubImgs[$i * 4 + $j].Visibility = [System.Windows.Visibility]::Collapsed
+    $slotKey = $i * 4 + $j
+    $subImg = $script:SubImgs[$slotKey]
+    $subImg.Visibility = [System.Windows.Visibility]::Collapsed
+    $subImg.Opacity = 1.0
+    Set-ImagePosition $subImg $script:SubBaseLeft[$slotKey] $script:SubBaseTop[$slotKey]
+    $script:SubSlotIds[$slotKey] = ''
+    $script:SubLeaving.Remove($slotKey)
   }
 }
 
 function Render-Subwhales([int]$i, $item, [double]$now) {
-  $subs = @()
-  if ($item -and $item.subagents) { $subs = @($item.subagents) }
-  for ($j = 0; $j -lt 4; $j++) {
-    $subImg = $script:SubImgs[$i * 4 + $j]
-    if ($j -lt $subs.Count -and $subs[$j]) {
-      $subState = [string]$subs[$j].state
-      $subAnim = $script:SubAnims[$subState]
-      if ($subAnim) {
-        $childFrames = $script:SubFrames[$subState]
-        $subIdx = [int]([Math]::Floor(($now + $i * 71.0 + $j * 113.0) / (1000.0 / $subAnim.fps))) % $subAnim.frames
-        $subImg.Source = $childFrames[$subIdx]
-        $subImg.Visibility = [System.Windows.Visibility]::Visible
-        continue
+  $activeById = @{}
+  $desiredOrder = @()
+  if ($item -and $item.subagents) {
+    foreach ($sub in @($item.subagents)) {
+      if (-not $sub -or -not $sub.id) { continue }
+      $subId = [string]$sub.id
+      $subState = [string]$sub.state
+      if ($script:SubAnims.ContainsKey($subState) -and -not $activeById.ContainsKey($subId)) {
+        $activeById[$subId] = $subState
+        $desiredOrder += $subId
       }
     }
+  }
+  $present = @{}
+  for ($j = 0; $j -lt 4; $j++) {
+    $slotId = [string]$script:SubSlotIds[$i * 4 + $j]
+    if ($slotId) { $present[$slotId] = $true }
+  }
+  for ($j = 0; $j -lt 4; $j++) {
+    $slotKey = $i * 4 + $j
+    $subImg = $script:SubImgs[$slotKey]
+    $slotId = [string]$script:SubSlotIds[$slotKey]
+    if (-not $slotId) {
+      # A newly arrived active child takes the first empty slot.
+      $nextId = ''
+      foreach ($wantedId in $desiredOrder) {
+        if (-not $present.ContainsKey($wantedId)) { $nextId = $wantedId; break }
+      }
+      if ($nextId) {
+        $script:SubSlotIds[$slotKey] = $nextId
+        $present[$nextId] = $true
+        $slotId = $nextId
+      }
+    }
+    if ($slotId -and $activeById.ContainsKey($slotId)) {
+      $subState = [string]$activeById[$slotId]
+      $subAnim = $script:SubAnims[$subState]
+      $childFrames = $script:SubFrames[$subState]
+      $subIdx = [int]([Math]::Floor(($now + $slotKey * 37.0) / (1000.0 / $subAnim.fps))) % $subAnim.frames
+      $subImg.Source = $childFrames[$subIdx]
+      $subImg.Opacity = 1.0
+      Set-ImagePosition $subImg $script:SubBaseLeft[$slotKey] $script:SubBaseTop[$slotKey]
+      $subImg.Visibility = [System.Windows.Visibility]::Visible
+      $script:SubLeaving.Remove($slotKey)
+      continue
+    }
+    if ($slotId) {
+      # The child stopped running/waiting: scurry toward the office door and fade out.
+      if (-not $script:SubLeaving.ContainsKey($slotKey)) { $script:SubLeaving[$slotKey] = $now }
+      $elapsed = $now - [double]$script:SubLeaving[$slotKey]
+      if ($elapsed -lt $script:SubLeaveMs) {
+        $p = [Math]::Max(0.0, [Math]::Min(1.0, $elapsed / $script:SubLeaveMs))
+        $eased = $p * $p
+        $curLeft = [double]$script:SubBaseLeft[$slotKey] + ([double]$script:SubExitLeft - [double]$script:SubBaseLeft[$slotKey]) * $eased
+        $curTop = [double]$script:SubBaseTop[$slotKey] + ([double]$script:SubExitTop - [double]$script:SubBaseTop[$slotKey]) * $eased - [Math]::Sin($p * [Math]::PI) * 4.0
+        $leaveAnim = $script:SubAnims['typing']
+        $leaveFrames = $script:SubFrames['typing']
+        $leaveIdx = [int]([Math]::Floor(($now + $slotKey * 37.0) / (1000.0 / ($leaveAnim.fps * 1.5)))) % $leaveAnim.frames
+        $subImg.Source = $leaveFrames[$leaveIdx]
+        $subImg.Opacity = if ($p -lt 0.65) { 1.0 } else { [Math]::Max(0.0, (1.0 - $p) / 0.35) }
+        Set-ImagePosition $subImg $curLeft $curTop
+        $subImg.Visibility = [System.Windows.Visibility]::Visible
+      } else {
+        $subImg.Visibility = [System.Windows.Visibility]::Collapsed
+        $subImg.Opacity = 1.0
+        Set-ImagePosition $subImg $script:SubBaseLeft[$slotKey] $script:SubBaseTop[$slotKey]
+        $script:SubSlotIds[$slotKey] = ''
+        $script:SubLeaving.Remove($slotKey)
+      }
+      continue
+    }
     $subImg.Visibility = [System.Windows.Visibility]::Collapsed
+    $subImg.Opacity = 1.0
   }
 }
 
@@ -934,6 +1002,10 @@ $script:WhaleImgs = @()
 $script:ChairImgs = @()
 $script:HatImgs = @()
 $script:SubImgs = @()
+$script:SubBaseLeft = @()
+$script:SubBaseTop = @()
+$script:SubSlotIds = @('', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '')
+$script:SubLeaving = @{}
 $script:OverlayImgs = @()
 $script:BubbleImgs = @()
 $script:DotImgs = @()
@@ -957,6 +1029,7 @@ $script:Hydrated = $false
 $script:PhaseStarts = @{}
 $script:Cooldown = @{}
 $script:Watch = [System.Diagnostics.Stopwatch]::StartNew()
+$script:ClockOffsetMs = 0.0
 $script:LastTickMs = 0.0
 $script:LastStateSig = ''
 $script:LastHostCheck = 0.0
@@ -1102,6 +1175,8 @@ try {
   $whaleSize = 40.0 * $script:WhaleScale * $script:S
   $subW = 28.0 * $script:SubScale * $script:S
   $subH = 24.0 * $script:SubScale * $script:S
+  $script:SubExitLeft = (($script:SubExitX - $script:SubPivotX * $script:SubScale) - $script:CropX) * $script:S
+  $script:SubExitTop = (($script:SubExitY - $script:SubPivotY * $script:SubScale) - $script:CropY) * $script:S
   $overlayW = 80.0 * $script:S
   $overlayH = 90.0 * $script:S
   $effectDisplay = $script:EffectSize * $script:EffectScale * $script:S
@@ -1189,6 +1264,8 @@ try {
       $subOff = $script:SubFloorOffsets[$j]
       $subLeft = (($station.seatX + [double]$subOff.x - $script:SubPivotX * $script:SubScale) - $script:CropX) * $script:S
       $subTop = (($station.seatY + [double]$subOff.y - $script:SubPivotY * $script:SubScale) - $script:CropY) * $script:S
+      $script:SubBaseLeft += $subLeft
+      $script:SubBaseTop += $subTop
       Set-ImagePosition $subImg $subLeft $subTop
       [System.Windows.Controls.Panel]::SetZIndex($subImg, [int][Math]::Round($station.seatY + [double]$subOff.y))
       [void]$canvas.Children.Add($subImg)
@@ -1354,10 +1431,20 @@ try {
     Read-StateFile
     $script:LastTickMs = $script:Watch.Elapsed.TotalMilliseconds
     if ($DebugTravel) { $script:Hydrated = $true }
-    Update-Simulation
+    $debugNow = if ($DebugNowMs -ge 0.0) { $DebugNowMs } else { $script:Watch.Elapsed.TotalMilliseconds + $script:ClockOffsetMs }
+    Update-Simulation -NowOverride $debugNow
     if ($DebugTravel) {
       Update-DoorAnimation ($script:Watch.Elapsed.TotalMilliseconds + 250.0)
       Update-Simulation
+    }
+    if ($DebugLeaveAtMs -ge 0.0) {
+      # Test hook: take a snapshot after every sub-agent has finished, then
+      # advance the clock by DebugLeaveAtMs to inspect the scurry-away frames.
+      foreach ($sessionItem in $script:Sessions) { $sessionItem.subagents = @() }
+      Update-Simulation -NowOverride $debugNow
+      if ($DebugLeaveAtMs -gt 0.0) {
+        Update-Simulation -NowOverride ($debugNow + $DebugLeaveAtMs)
+      }
     }
     $canvas.Measure((New-Object System.Windows.Size($script:W, $script:H)))
     $canvas.Arrange((New-Object System.Windows.Rect(0, 0, $script:W, $script:H)))

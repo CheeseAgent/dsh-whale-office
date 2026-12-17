@@ -46,7 +46,8 @@ window.__ModuleLoader__.load({
         } else if (entry.running === true) {
           return 'typing';
         }
-        if (status.completionUnread === true) return 'done';
+        // A finished sub-agent has left its desk: no napping baby whales.
+        // Only running or waiting-for-approval children stay in the payload.
         return null;
       }
       return entry.running === true ? 'typing' : null;
@@ -64,6 +65,8 @@ window.__ModuleLoader__.load({
         const entry = byId[id];
         if (!entry || typeof entry !== 'object') continue;
         if (entry.origin === 'subagent') {
+          if (archived.has(id)) continue;
+          if (entry.blank === true) continue;
           const parentId = typeof entry.parentId === 'string'
             ? entry.parentId
             : (typeof entry.parentSessionId === 'string' ? entry.parentSessionId : '');
@@ -100,10 +103,8 @@ window.__ModuleLoader__.load({
       for (const item of out) {
         const kids = subByParent.get(item.id);
         if (kids && kids.length) {
-          kids.sort((a, b) => (
-            a.updatedAt - b.updatedAt
-            || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-          ));
+          // Stable id order so a newcomer never reshuffles occupied slots.
+          kids.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
           item.subagents = kids.slice(0, 4).map(kid => ({ id: kid.id, state: kid.state }));
         }
       }
