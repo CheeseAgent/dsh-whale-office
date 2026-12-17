@@ -36,12 +36,19 @@ A borderless pixel-art whale-office desktop pet for DeepSeek Harness on Windows.
 
 要求：Windows 10/11 桌面版 DeepSeek Harness（在 DSH Desktop 上开发和测试；版本 0.3.0-rc.2 时代）。不需要管理员权限，也不需要额外装 Node 包或 PowerShell 模块——WPF 和 Windows PowerShell 5.1 是系统自带的。
 
+**npm（推荐）**
+
+1. 打开 DSH 的 **插件（Plugins）→ 添加插件（Add plugin）**，输入 `dsh-whale-office` 安装；或命令行 `dsh plugin --profile <你的 profile> add dsh-whale-office`。
+2. 在插件列表里找到 **鲸鱼工位 / Whale desks**，确认开关打开。桌宠应出现在桌面右下角（`%LOCALAPPDATA%\dsh-whale-pet\position.json` 会记住之后拖动的位置）。
+3. 如需重新加载：在插件列表关一下再打开即可。
+
+**本地目录（开发用）**
+
 1. 把本仓库下载/克隆到本地一个**不会被随手删掉**的目录（`git clone https://github.com/CheeseAgent/dsh-whale-office.git`）。
 2. 打开 DSH 的 **插件（Plugins）→ 添加插件（Add plugin）→ 选择本地目录**，选中包含 `package.json` 的仓库根目录；或者让 DSH 里的 agent 用插件管理器的 `install_bundle` 指向这个目录。
-3. 在插件列表里找到 **鲸鱼工位 / Whale desks**，确认开关打开。桌宠应出现在桌面右下角（`%LOCALAPPDATA%\dsh-whale-pet\position.json` 会记住之后拖动的位置）。
-4. 如需重新加载：在插件列表关一下再打开即可。
+3. 在插件列表里找到 **鲸鱼工位 / Whale desks**，确认开关打开。
 
-> 本项目目前通过 GitHub 分发，没有发布到 npm。安装时 DSH 会以本地目录链接的方式加载它。卸载/删除前请先在插件列表关闭。
+> 本项目通过 npm（`dsh-whale-office`）和 GitHub 分发。桌面版 DSH 的 profile 由应用自己的插件管理器管理，命令行安装时请确认 profile 名称对得上。卸载/删除前请先在插件列表关闭。
 
 ## 使用
 

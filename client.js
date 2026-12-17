@@ -5,7 +5,7 @@
  * Session" clicks from the pet back into the DSH workspace.
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-whale-office',
+  id: 'dsh-whale-office',
   factory() {
     const NS = 'whale-office';
     const PORTS = Array.from({ length: 14 }, (_, index) => 39527 + index);
