@@ -10,11 +10,11 @@ A borderless pixel-art whale-office desktop pet for DeepSeek Harness on Windows.
 
 ![鲸鱼工位桌宠预览：像素鲸鱼在办公室里工作、等审批、摸鱼、溜走](docs/preview.png)
 
-> **版本说明**：插件代码版本 **0.1.3**；美术素材来自 **DSH Pixel Whale Office Assets v2.0.0**（由 Gemini 协助生成）。素材版本和代码版本分开记。
+> **版本说明**：插件代码版本 **0.1.4**；美术素材来自 **DSH Pixel Whale Office Assets v2.0.0**（由 Gemini 协助生成）。素材版本和代码版本分开记。
 
 ## 它能做什么
 
-- **不嵌在 DSH 里**：独立的桌面顶层窗口，按办公室轮廓裁形，没有矩形底板和标题栏；透明处可以直接点到后面的窗口。
+- **不嵌在 DSH 里**：独立的桌面顶层窗口，靠**逐像素 alpha 分层窗口**按办公室轮廓呈现（v0.1.4 起，不再用 1 位 `SetWindowRgn` 硬裁），没有矩形底板和标题栏；边缘保留素材自带的抗锯齿过渡，不会一圈毛刺，透明处仍可直接点到后面的窗口。
 - **六只鲸鱼实时映射会话状态**
   - 正在运行：坐进朝桌的旋转椅里敲键盘，显示器滚动青色代码行；
   - 等你审批／回答／处理：转椅转过来面对你、举小手，红色感叹号和琥珀色提示屏；
@@ -55,7 +55,7 @@ A borderless pixel-art whale-office desktop pet for DeepSeek Harness on Windows.
 
 ## 运行环境
 
-- **Windows 10/11**：桌宠是 Windows PowerShell 5.1 + WPF 写的独立进程（`powershell.exe -STA`），通过 `SetWindowRgn` 把窗口裁成办公室轮廓；不依赖浏览器渲染。
+- **Windows 10/11**：桌宠是 Windows PowerShell 5.1 + WPF 写的独立进程（`powershell.exe -STA`），用 `AllowsTransparency=True` 的逐像素 alpha 分层窗口呈现办公室轮廓（v0.1.4 前是硬的 `SetWindowRgn`，会在斜边产生阶梯毛刺）；不依赖浏览器渲染。
 - **DSH Desktop**：Host 半在 `127.0.0.1:39527–39540` 中找一个可用端口起本机桥接，并监听 DSH 的关闭/插件卸载；Web 渲染端运行时发布会话列表与输入框焦点。DSH 完全退出时桌宠跟着退出。
 - **没有第三方依赖**，全部美术资源已经随包附带（`pet/` 与 `lib/assets/`）；运行时不联网（只在本机回环通信）。
 
@@ -90,14 +90,14 @@ dsh-whale-office/
 
 - **Host ↔ Web**：`client.js` 只订阅会话列表、工作区列表、会话状态与输入框焦点，把 `{sessions,inputFocused}` 同步给本机桥接；点击鲸鱼时 Host 通过 SSE `whale-open` 把会话 ID 广播回 Web 端，由 `uiWorkspace.openSession(id)` 打开。
 - **状态来源**：运行中、等待审批/回答、完工未读/失败均来自 DSH 提供的会话状态；子代理不占主工位，而是聚在所属父会话工位的脚边（最多 4 只）；空白/已归档会话不显示。它只读取会话数据，不写会话记录。
-- **桌宠渲染**：窗口 235×172 DIP；鲸鱼/椅子 42 DIP（40px × 4.2 × 0.25）；显示器覆盖层 80×90 → 20×22.5 DIP；门 240×320 → 60×80 DIP；全部最近邻采样保持像素感。帧率/帧数/坐标来自素材 `config.json`，详见 [docs/DETAIL.md](docs/DETAIL.md)。
+- **桌宠渲染**：窗口 235×172 DIP；鲸鱼/椅子 42 DIP（40px × 4.2 × 0.25）；显示器覆盖层 80×90 → 20×22.5 DIP；门 240×320 → 60×80 DIP；全部最近邻采样保持像素感。角色/道具保持像素硬边；**办公室背景轮廓**走 WPF 逐像素 alpha 分层窗口 + 高质量缩放，避免轮廓锯齿。帧率/帧数/坐标来自素材 `config.json`，详见 [docs/DETAIL.md](docs/DETAIL.md)。
 - **已知限制**：只支持 Windows；主题只在节日窗口内自动生效（其他日期请用右键 → 主题手动选）；子代理小鲸鱼只展示运行中、等待审批的子代理，完工后跑向门口淡出、空闲的会收起；若 DSH 关闭到没有页面渲染，桌宠保留最后状态，重新打开页面后恢复同步；“玩一会儿”的 20 秒倒计时会在聊天输入框聚焦时暂停。
 
 ## 测试
 
 - `node --test tests/run.test.mjs`：29 个用例，覆盖 `client.js` 的子代理状态归类／父会话聚合／4 只上限／归档与空白过滤，Host `sanitizeSessions` 的状态白名单（`done` 会被丢弃）、截断与坏数据，以及素材尺寸与脚本不变量。
-- `powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tests/pet-tests.ps1`：10 个用例，覆盖 BOM/语法、素材完整性、节日日期规则、9 种帽子哈希、逐帧跟头偏移表，以及固定时钟下的真实 WPF 渲染回归（有子代理 vs 无子代理、传入 `done` 不出现、完工 450ms 仍在跑、950ms 已完全消失且画面与无子代理基线逐像素一致）。
-- `npm test` 依次跑上面两套；合计 **39 个用例**。
+- `powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tests/pet-tests.ps1`：11 个用例，覆盖 BOM/语法、素材完整性、节日日期规则、9 种帽子哈希、逐帧跟头偏移表、逐像素 alpha 分层窗口检查，以及固定时钟下的真实 WPF 渲染回归（有子代理 vs 无子代理、传入 `done` 不出现、完工 450ms 仍在跑、950ms 已完全消失且画面与无子代理基线逐像素一致）。
+- `npm test` 依次跑上面两套；合计 **40 个用例**。
 
 ## 许可
 

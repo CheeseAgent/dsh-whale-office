@@ -1,6 +1,6 @@
 # 鲸鱼工位 · 桌面宠物
 
-浮在 DSH 窗口之外的像素鲸鱼办公室桌宠（插件代码 v0.1.3，素材：DSH Pixel Whale Office Assets v2.0.0）。它是一个独立的、无边框、置顶、不占任务栏的 Windows 窗口；背景按办公室轮廓镂空，透明处鼠标可直接点到后面的桌面或其它窗口。
+浮在 DSH 窗口之外的像素鲸鱼办公室桌宠（插件代码 v0.1.4，素材：DSH Pixel Whale Office Assets v2.0.0）。它是一个独立的、无边框、置顶、不占任务栏的 Windows 窗口；背景按办公室轮廓镂空，透明处鼠标可直接点到后面的桌面或其它窗口。
 
 ## 架构
 
@@ -10,7 +10,7 @@
 
 ## 窗口与外观
 
-- 窗口 `WindowStyle=None`、`ResizeMode=NoResize`、`Topmost=True`、`ShowInTaskbar=False`、`ShowActivated=False`；不使用透明分层窗口，而是用 `SetWindowRgn` 把窗口裁成办公室轮廓（由 `pet/office_bg_cutout.png` 的 alpha 以最近邻阈值 24 映射到实际客户区像素得到），因此没有矩形背景/边框，非轮廓区域自动点击穿透。
+- 窗口 `WindowStyle=None`、`ResizeMode=NoResize`、`Topmost=True`、`ShowInTaskbar=False`、`ShowActivated=False`；v0.1.4 起使用 `AllowsTransparency=True` + `Background=Transparent` 的 WPF **逐像素 alpha 分层窗口**呈现办公室轮廓，不再调用 1 位 `SetWindowRgn`（它对斜边只能做阶梯裁剪，是之前背景毛刺的来源）。背景图自带 2× 超采样抗锯齿 alpha，经高质量缩放到 294×215 物理像素后由 DWM 直接与该 alpha 混合，轮廓平滑；实测透明角点 `WindowFromPoint` 返回下层 DSH 窗口、房间内部返回桌宠窗口，点击穿透和主鲸鱼点击都保留。`WhalePetRegion` 类仅保留为未调用的历史实现。
 - 窗口按 1344×756 原生坐标的 1/4 布局，显示尺寸 235×172 DIP；系统 DPI 缩放 125% 时客户区为 294×215 物理像素。
 - v1.3.0 的 `office_bg.png` **本身已经预切好 2× 超采样抗锯齿的等距六边形透明蒙版**（1344×756 RGBA，alpha 0–255）。`pet/office_bg_cutout.png` 直接取它的 alpha 包围盒 (201,35)–(1141,723)，裁成 940×688，不再做二次颜色去底；墙边更干净，没有旧版采样噪点。
 - v1.3.0 素材共 6 张 PNG：`office_bg.png`、`whale_spritesheet.png`、`empty_chair.png`、`effects_spritesheet.png`、`screen_overlays.png`、`door_anim.png`；全部以内容哈希文件名同时存放在 `lib/assets/`，经 `./assets/*` 导出：`office_bg-02cd6f97cf52.png`、`whale_spritesheet-3d81770ef69a.png`、`empty_chair-69346c45d89c.png`、`effects_spritesheet-06d9dffd9efe.png`、`screen_overlays-d29adb830f67.png`、`door_anim-7c61ee22b906.png`。
@@ -72,7 +72,7 @@ v1.3.0 鲸鱼表为 240×240（6 列 × 6 行，40×40 帧），`native_render_s
 - 鲸鱼在进出路径上按行进方向自动左右翻面：向左走时水平翻转精灵，不再出现倒着走的画面（只翻纯鲸鱼帧，已落座带椅子的帧不翻）。
 - **悬停**：主鲸鱼有 WPF 工具提示“状态 · 会话标题”，同时鼠标光标变成手型指针（`Cursors.Hand`，表示可点击打开会话）；移到空白/无会话处恢复普通指针。帽子、小鲸鱼和特效图标都不拦截鼠标，不改变命中区域。
 - **右键**菜单：`主题` 子菜单（自动（按节日）／默认／圣诞／春节／万圣节，带当前勾选）、`回到右下角`、`退出桌宠`。
-- 透明区域由窗口轮廓直接穿透，不会挡住后面的窗口；点击鲸鱼以外的办公室内部只会开始拖动，不会触发打开。
+- 透明区域由分层窗口的逐像素 alpha（alpha=0 像素）直接穿透，不会挡住后面的窗口；点击鲸鱼以外的办公室内部只会开始拖动，不会触发打开。
 
 ## 说明与限制
 
@@ -80,6 +80,6 @@ v1.3.0 鲸鱼表为 240×240（6 列 × 6 行，40×40 帧），`native_render_s
 - 实时会话状态由 DSH 的 Web 渲染进程发布；如果 DSH 把窗口完全关闭到不再渲染页面，桌宠会保留最后一次状态（窗口仍在桌面）；重新打开 DSH 页面后自动恢复同步。Host 进程退出时桌宠随之退出。
 - 状态文件与桥接日志位于系统临时目录（`dsh-whale-pet-*.json`、`dsh-whale-pet-host.log`）；桌宠日志同一个 host 文件。临时文件随插件卸载/退出清理。
 - 门动画只在有鲸鱼 `in`/`out` 时播放；`door_anim.png` 的 Frame 0 是透明的，关闭状态实际显示的是 `office_bg.png` 里原本画着的玻璃门。
-- 节日主题自动切换只在启动时解析一次日期；手动主题选择跨启动保留。子代理小鲸鱼只显示运行中或等待审批的子代理；子代理完工后 900ms 内跑向门口并淡出，空闲/被丢弃的也收起；父会话不在前排 6 席之一时，其子代理也不单独显示。测试：`tests/run.test.mjs`（29 例）与 `tests/pet-tests.ps1`（10 例，含固定时钟的 WPF 渲染回归）。
+- 节日主题自动切换只在启动时解析一次日期；手动主题选择跨启动保留。子代理小鲸鱼只显示运行中或等待审批的子代理；子代理完工后 900ms 内跑向门口并淡出，空闲/被丢弃的也收起；父会话不在前排 6 席之一时，其子代理也不单独显示。测试：`tests/run.test.mjs`（29 例）与 `tests/pet-tests.ps1`（11 例，含逐像素 alpha 检查与固定时钟的 WPF 渲染回归），共 40 例。
 - 仅支持 Windows（WPF + PowerShell 5.1）；系统开启减少动效时桌宠目前不额外降级动画（WPF 帧动画仍运行）。
 - `pet/desktop-pet.ps1` 必须以 UTF-8 BOM 保存，供 Windows PowerShell 5.1 正确解析中文。

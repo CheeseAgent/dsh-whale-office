@@ -150,6 +150,15 @@ Test-Case 'sub-whales: no napping state, close offsets, 900ms exit configured' {
   Assert-True ($text -match 'SubExitX\s*=\s*470\.0') 'exit point X missing'
 }
 
+Test-Case 'window: per-pixel alpha layered window, no SetWindowRgn clipping; exit sprites face travel direction' {
+  $text = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
+  Assert-True ($text -match '\$window\.AllowsTransparency\s*=\s*\$true') 'AllowsTransparency must be true'
+  Assert-True ($text -match '\$window\.Background\s*=\s*\[System\.Windows\.Media\.Brushes\]::Transparent') 'window background must be transparent'
+  Assert-True ($text -notmatch 'try \{ Apply-OfficeRegion \}') 'SetWindowRgn-based Apply-OfficeRegion must not be called'
+  Assert-True ($text -match 'SubExitLeft -lt \[double\]\$script:SubBaseLeft\[\$slotKey\]') 'exit flip check missing'
+  Assert-True ($text -match '\$subImg\.RenderTransform = \$script:FlipX') 'exit sprites must mirror when running left'
+}
+
 # ---------------------------------------------------------------------------
 # End-to-end pet renders (fixed test clock, temporary state files)
 # ---------------------------------------------------------------------------

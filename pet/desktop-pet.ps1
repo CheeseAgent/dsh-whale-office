@@ -582,6 +582,7 @@ function Hide-Subwhales([int]$i) {
     $subImg = $script:SubImgs[$slotKey]
     $subImg.Visibility = [System.Windows.Visibility]::Collapsed
     $subImg.Opacity = 1.0
+    $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
     Set-ImagePosition $subImg $script:SubBaseLeft[$slotKey] $script:SubBaseTop[$slotKey]
     $script:SubSlotIds[$slotKey] = ''
     $script:SubLeaving.Remove($slotKey)
@@ -630,6 +631,7 @@ function Render-Subwhales([int]$i, $item, [double]$now) {
       $subIdx = [int]([Math]::Floor(($now + $slotKey * 37.0) / (1000.0 / $subAnim.fps))) % $subAnim.frames
       $subImg.Source = $childFrames[$subIdx]
       $subImg.Opacity = 1.0
+      $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
       Set-ImagePosition $subImg $script:SubBaseLeft[$slotKey] $script:SubBaseTop[$slotKey]
       $subImg.Visibility = [System.Windows.Visibility]::Visible
       $script:SubLeaving.Remove($slotKey)
@@ -649,11 +651,19 @@ function Render-Subwhales([int]$i, $item, [double]$now) {
         $leaveIdx = [int]([Math]::Floor(($now + $slotKey * 37.0) / (1000.0 / ($leaveAnim.fps * 1.5)))) % $leaveAnim.frames
         $subImg.Source = $leaveFrames[$leaveIdx]
         $subImg.Opacity = if ($p -lt 0.65) { 1.0 } else { [Math]::Max(0.0, (1.0 - $p) / 0.35) }
+        # Sub-whale frames face right (toward their laptop). Face the direction
+        # of travel while heading to the door, otherwise they moonwalk.
+        if ([double]$script:SubExitLeft -lt [double]$script:SubBaseLeft[$slotKey]) {
+          $subImg.RenderTransform = $script:FlipX
+        } else {
+          $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
+        }
         Set-ImagePosition $subImg $curLeft $curTop
         $subImg.Visibility = [System.Windows.Visibility]::Visible
       } else {
         $subImg.Visibility = [System.Windows.Visibility]::Collapsed
         $subImg.Opacity = 1.0
+        $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
         Set-ImagePosition $subImg $script:SubBaseLeft[$slotKey] $script:SubBaseTop[$slotKey]
         $script:SubSlotIds[$slotKey] = ''
         $script:SubLeaving.Remove($slotKey)
@@ -1052,8 +1062,10 @@ try {
   $window.Width = $script:W
   $window.Height = $script:H
   $window.WindowStyle = [System.Windows.WindowStyle]::None
-  $window.AllowsTransparency = $false
-  $window.Background = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(29, 39, 48))
+  # Per-pixel alpha layered window: anti-aliased background edges stay smooth
+  # (SetWindowRgn is 1-bit and produced stair-stepped/jagged borders).
+  $window.AllowsTransparency = $true
+  $window.Background = [System.Windows.Media.Brushes]::Transparent
   $window.Topmost = $true
   $window.ShowInTaskbar = $false
   $window.ResizeMode = [System.Windows.ResizeMode]::NoResize
@@ -1260,6 +1272,8 @@ try {
       $subImg.Stretch = [System.Windows.Media.Stretch]::Fill
       $subImg.Visibility = [System.Windows.Visibility]::Collapsed
       $subImg.IsHitTestVisible = $false
+      $subImg.RenderTransformOrigin = New-Object System.Windows.Point(0.5, 0.5)
+      $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
       [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($subImg, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
       $subOff = $script:SubFloorOffsets[$j]
       $subLeft = (($station.seatX + [double]$subOff.x - $script:SubPivotX * $script:SubScale) - $script:CropX) * $script:S
@@ -1328,10 +1342,7 @@ try {
   $window.ContextMenu = $menu
 
   $window.Add_SourceInitialized({
-    try { Apply-OfficeRegion } catch { Write-PetLog "region install failed: $($_.Exception.Message)" }
-  })
-  $window.Add_ContentRendered({
-    try { Apply-OfficeRegion } catch { Write-PetLog "region apply failed: $($_.Exception.Message)" }
+    Write-PetLog 'per-pixel alpha layered window ready'
   })
 
   $window.Add_MouseLeftButtonDown({
