@@ -1,0 +1,34 @@
+name: Publish Package
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  id-token: write  # Required for npm OIDC trusted publishing
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false  # never cache in release builds
+
+      - name: Check tag matches package.json version
+        run: |
+          PKG=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
+          if [ "${GITHUB_REF_NAME}" != "v${PKG}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json v${PKG}"
+            exit 1
+          fi
+
+      - run: npm run test:node
+
+      - run: npm publish --access public --provenance
