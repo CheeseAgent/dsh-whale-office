@@ -1,0 +1,1102 @@
+﻿param(
+  [Parameter(Mandatory = $true)][string]$StateFile,
+  [Parameter(Mandatory = $true)][string]$BridgeUrl,
+  [Parameter(Mandatory = $true)][string]$InstanceId,
+  [Parameter(Mandatory = $true)][int]$HostPid,
+  [Parameter(Mandatory = $true)][string]$AssetsDir,
+  [string]$LogFile = '',
+  [string]$DebugRenderPath = '',
+  [switch]$DebugTravel
+)
+
+$ErrorActionPreference = 'Stop'
+if (-not $LogFile) { $LogFile = Join-Path $env:TEMP 'dsh-whale-pet.log' }
+
+function Write-PetLog([string]$message) {
+  try {
+    [System.IO.File]::AppendAllText($LogFile, ("[{0:o}] {1}`r`n" -f (Get-Date), $message))
+  } catch { }
+}
+
+$script:StateFile = $StateFile
+$script:BridgeUrl = $BridgeUrl.TrimEnd('/')
+$script:InstanceId = $InstanceId
+$script:HostPid = $HostPid
+$script:AssetsDir = $AssetsDir
+$script:LogFile = $LogFile
+$script:W = 235.0
+$script:H = 172.0
+$script:S = 0.25
+$script:CropX = 201.0
+$script:CropY = 35.0
+$script:CropW = 940.0
+$script:CropH = 688.0
+$script:WhaleScale = 4.2
+$script:PivotX = 20.0
+$script:PivotY = 32.0
+$script:EffectScale = 3.5
+$script:EffectSize = 16.0
+$script:CooldownMs = 20000.0
+
+# v1.2: 240x240 sheet, 40x40 frames, 6 columns x 6 rows. Rows 1-4 include the
+# swivel chair; rows 0 and 5 (travel) are chairless whales.
+$script:Animations = @{
+  enter_run        = @{ row = 0; frames = 4; fps = 10.0 }
+  typing           = @{ row = 1; frames = 4; fps = 8.0 }
+  waiting_approval = @{ row = 2; frames = 4; fps = 4.0 }
+  slacking         = @{ row = 3; frames = 6; fps = 4.0 }
+  cooldown_play    = @{ row = 4; frames = 4; fps = 5.0 }
+  sneak_out        = @{ row = 5; frames = 4; fps = 6.0 }
+}
+
+$script:OverlayAnims = @{
+  typing_cyan     = @{ row = 0; frames = 2; fps = 4.0 }
+  waiting_amber   = @{ row = 1; frames = 2; fps = 3.0 }
+  slacking_snake  = @{ row = 2; frames = 4; fps = 4.0 }
+}
+
+$script:StateVisuals = @{
+  running  = @{ anim = 'typing'; overlay = 'typing_cyan' }
+  approval = @{ anim = 'waiting_approval'; bubble = 'alert_bubble'; overlay = 'waiting_amber' }
+  question = @{ anim = 'waiting_approval'; bubble = 'alert_bubble'; overlay = 'waiting_amber' }
+  waiting  = @{ anim = 'waiting_approval'; bubble = 'alert_bubble'; overlay = 'waiting_amber' }
+  done     = @{ anim = 'slacking'; bubble = 'slack_bubble'; overlay = 'slacking_snake' }
+  failed   = @{ anim = 'waiting_approval'; bubble = 'alert_bubble'; dot = 'unread_dot'; overlay = 'waiting_amber' }
+  idle     = @{ anim = 'cooldown_play'; bubble = 'music_note' }
+}
+
+$script:EffectOffsets = @{
+  alert_bubble  = @(0, -110)
+  unread_dot    = @(44, -92)
+  slack_bubble  = @(26, -104)
+  music_note    = @(26, -104)
+}
+
+$script:StatusLabels = @{
+  approval = '等你审批'
+  question = '等你回答'
+  waiting  = '等你处理'
+  running  = '干活中'
+  done     = '完工待看'
+  failed   = '出错待看'
+  idle     = '空闲'
+}
+
+function New-Point([double]$x, [double]$y) { return @{ x = $x; y = $y } }
+
+$script:Stations = @(
+  @{ seatX = 665.0; seatY = 356.0; monX = 736.0; monY = 236.0; path = @((New-Point 470 360), (New-Point 520 385), (New-Point 625 370), (New-Point 665 356)) }
+  @{ seatX = 791.0; seatY = 416.0; monX = 862.0; monY = 296.0; path = @((New-Point 470 360), (New-Point 560 420), (New-Point 748 428), (New-Point 791 416)) }
+  @{ seatX = 917.0; seatY = 476.0; monX = 988.0; monY = 356.0; path = @((New-Point 470 360), (New-Point 640 470), (New-Point 875 488), (New-Point 917 476)) }
+  @{ seatX = 417.0; seatY = 510.0; monX = 488.0; monY = 390.0; path = @((New-Point 470 360), (New-Point 385 445), (New-Point 417 510)) }
+  @{ seatX = 543.0; seatY = 570.0; monX = 614.0; monY = 450.0; path = @((New-Point 470 360), (New-Point 385 445), (New-Point 504 582), (New-Point 543 570)) }
+  @{ seatX = 669.0; seatY = 630.0; monX = 740.0; monY = 510.0; path = @((New-Point 470 360), (New-Point 385 445), (New-Point 504 582), (New-Point 630 642), (New-Point 669 630)) }
+)
+
+foreach ($station in $script:Stations) {
+  $pts = $station.path
+  $total = 0.0
+  for ($j = 1; $j -lt $pts.Count; $j++) {
+    $total += [Math]::Sqrt([Math]::Pow($pts[$j].x - $pts[$j - 1].x, 2) + [Math]::Pow($pts[$j].y - $pts[$j - 1].y, 2))
+  }
+  $rev = @()
+  for ($j = $pts.Count - 1; $j -ge 0; $j--) { $rev += $pts[$j] }
+  $station.total = $total
+  $station.enterMs = ($total / 240.0) * 1000.0
+  $station.exitMs = ($total / 100.0) * 1000.0
+  $station.revPath = $rev
+}
+
+$script:HitBoxes = @()
+for ($i = 0; $i -lt 6; $i++) {
+  $st = $script:Stations[$i]
+  $script:HitBoxes += @{
+    L = (($st.seatX - 64.0) - $script:CropX) * $script:S
+    T = (($st.seatY - 118.0) - $script:CropY) * $script:S
+    W = 128.0 * $script:S
+    H = 150.0 * $script:S
+  }
+}
+
+function Get-PointAlong($points, [double]$total, [double]$progress) {
+  if (-not $points -or $points.Count -eq 0) { return @{ x = 0.0; y = 0.0 } }
+  if ($points.Count -eq 1 -or $total -le 0) { return @{ x = [double]$points[0].x; y = [double]$points[0].y } }
+  $p = [Math]::Max(0.0, [Math]::Min(1.0, $progress))
+  $remaining = $p * $total
+  for ($j = 1; $j -lt $points.Count; $j++) {
+    $a = $points[$j - 1]
+    $b = $points[$j]
+    $seg = [Math]::Sqrt([Math]::Pow($b.x - $a.x, 2) + [Math]::Pow($b.y - $a.y, 2))
+    if ($remaining -le $seg -or $j -eq $points.Count - 1) {
+      $t = if ($seg -gt 0) { [Math]::Min(1.0, $remaining / $seg) } else { 0.0 }
+      return @{ x = $a.x + ($b.x - $a.x) * $t; y = $a.y + ($b.y - $a.y) * $t }
+    }
+    $remaining -= $seg
+  }
+  $last = $points[$points.Count - 1]
+  return @{ x = [double]$last.x; y = [double]$last.y }
+}
+
+function Get-PreferredSeat([string]$id) {
+  $sha = [System.Security.Cryptography.SHA1]::Create()
+  try {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($id)
+    $digest = $sha.ComputeHash($bytes)
+    $value = [BitConverter]::ToUInt32($digest, 0)
+    return [int]($value % 6)
+  } finally {
+    $sha.Dispose()
+  }
+}
+
+function Reconcile-Seats($previous, $activeIds, [bool]$hydrated, [double]$now) {
+  $seats = New-Object System.Collections.ArrayList
+  for ($i = 0; $i -lt 6; $i++) {
+    $prev = $null
+    if ($previous -and $previous.Count -gt $i) { $prev = $previous[$i] }
+    if ($prev) { [void]$seats.Add(@{ id = $prev.id; phase = $prev.phase; since = $prev.since }) }
+    else { [void]$seats.Add($null) }
+  }
+  $activeSet = @{}
+  foreach ($id in $activeIds) { $activeSet[[string]$id] = $true }
+  for ($i = 0; $i -lt 6; $i++) {
+    $seat = $seats[$i]
+    if (-not $seat) { continue }
+    if ($seat.phase -eq 'in') { continue }
+    if ($seat.phase -eq 'at') {
+      if (-not $activeSet.ContainsKey([string]$seat.id)) { $seats[$i] = @{ id = $seat.id; phase = 'linger'; since = $now } }
+    } elseif ($seat.phase -eq 'linger') {
+      if ($activeSet.ContainsKey([string]$seat.id)) { $seats[$i] = @{ id = $seat.id; phase = 'at' } }
+    } elseif ($seat.phase -eq 'out') {
+      if ($activeSet.ContainsKey([string]$seat.id)) { $seats[$i] = @{ id = $seat.id; phase = 'at' } }
+    } else {
+      $seats[$i] = $null
+    }
+  }
+  $occupied = @{}
+  for ($i = 0; $i -lt 6; $i++) { if ($seats[$i]) { $occupied[[string]$seats[$i].id] = $true } }
+  $waiting = $false
+  foreach ($id in $activeIds) { if (-not $occupied.ContainsKey([string]$id)) { $waiting = $true; break } }
+  if ($waiting) {
+    $hasFree = $false
+    for ($i = 0; $i -lt 6; $i++) { if (-not $seats[$i]) { $hasFree = $true; break } }
+    if (-not $hasFree) {
+      $evict = -1
+      # All seats are taken: the longest-lingering whale leaves early. A
+      # returning whale never asks a seated whale to move; it takes whichever
+      # free desk its probe lands on (or waits if all six are actively working).
+      $oldest = [double]::MaxValue
+      for ($i = 0; $i -lt 6; $i++) {
+        $s = $seats[$i]
+        if ($s -and $s.phase -eq 'linger') {
+          $since = [double]$s.since
+          if ($since -lt $oldest) { $oldest = $since; $evict = $i }
+        }
+      }
+      if ($evict -ge 0) { $seats[$evict] = @{ id = $seats[$evict].id; phase = 'out' } }
+    }
+  }
+  foreach ($id in $activeIds) {
+    $idText = [string]$id
+    if ($occupied.ContainsKey($idText)) { continue }
+    $preferred = Get-PreferredSeat $idText
+    $free = -1
+    for ($step = 0; $step -lt 6; $step++) {
+      $slot = ($preferred + $step) % 6
+      if (-not $seats[$slot]) { $free = $slot; break }
+    }
+    if ($free -lt 0) { break }
+    $phase = if ($hydrated) { 'in' } else { 'at' }
+    $seats[$free] = @{ id = $idText; phase = $phase }
+    $occupied[$idText] = $true
+  }
+  return ,($seats.ToArray())
+}
+
+function Load-Bitmap([string]$path) {
+  $bi = New-Object System.Windows.Media.Imaging.BitmapImage
+  $bi.BeginInit()
+  $bi.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+  $bi.UriSource = New-Object System.Uri($path, [System.UriKind]::Absolute)
+  $bi.EndInit()
+  $bi.Freeze()
+  return $bi
+}
+
+function New-Crop([System.Windows.Media.Imaging.BitmapSource]$sheet, [int]$x, [int]$y, [int]$w, [int]$h) {
+  $crop = New-Object System.Windows.Media.Imaging.CroppedBitmap($sheet, (New-Object System.Windows.Int32Rect($x, $y, $w, $h)))
+  $crop.Freeze()
+  return $crop
+}
+
+function Get-DpiScale {
+  try {
+    $dpi = [System.Windows.Media.VisualTreeHelper]::GetDpi($script:Window)
+    return @{ X = $dpi.DpiScaleX; Y = $dpi.DpiScaleY }
+  } catch {
+    return @{ X = 1.0; Y = 1.0 }
+  }
+}
+
+$script:PosFile = Join-Path $env:LOCALAPPDATA 'dsh-whale-pet\position.json'
+
+function Get-DefaultPosition {
+  $wa = [System.Windows.SystemParameters]::WorkArea
+  return @{ Left = ($wa.Right - $script:W - 24.0); Top = ($wa.Bottom - $script:H - 24.0) }
+}
+
+function Load-Position {
+  try {
+    if (Test-Path -LiteralPath $script:PosFile) {
+      $saved = [System.IO.File]::ReadAllText($script:PosFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+      $left = [double]$saved.left
+      $top = [double]$saved.top
+      $vl = [System.Windows.SystemParameters]::VirtualScreenLeft
+      $vt = [System.Windows.SystemParameters]::VirtualScreenTop
+      $vr = $vl + [System.Windows.SystemParameters]::VirtualScreenWidth
+      $vb = $vt + [System.Windows.SystemParameters]::VirtualScreenHeight
+      if ($left -ge ($vl - 20.0) -and $top -ge ($vt - 20.0) -and $left -le ($vr - 60.0) -and $top -le ($vb - 40.0)) {
+        return @{ Left = $left; Top = $top }
+      }
+    }
+  } catch { }
+  return (Get-DefaultPosition)
+}
+
+function Save-Position {
+  try {
+    $dir = Split-Path -Parent $script:PosFile
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $json = @{ left = [double]$script:Window.Left; top = [double]$script:Window.Top } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText($script:PosFile, $json, [System.Text.Encoding]::UTF8)
+  } catch { }
+}
+
+function Set-ImagePosition($image, [double]$left, [double]$top) {
+  [System.Windows.Controls.Canvas]::SetLeft($image, $left)
+  [System.Windows.Controls.Canvas]::SetTop($image, $top)
+}
+
+function Reset-PetPosition {
+  $pos = Get-DefaultPosition
+  $script:Window.Left = $pos.Left
+  $script:Window.Top = $pos.Top
+  Save-Position
+}
+
+function Close-Pet {
+  try { $script:Timer.Stop() } catch { }
+  try { $script:Window.Close() } catch { }
+}
+
+function Test-InteractivePoint([double]$x, [double]$y) {
+  if ($x -lt 0 -or $y -lt 0 -or $x -ge $script:W -or $y -ge $script:H) { return $false }
+  foreach ($hb in $script:HitBoxes) {
+    if ($x -ge $hb.L -and $x -le ($hb.L + $hb.W) -and $y -ge $hb.T -and $y -le ($hb.T + $hb.H)) { return $true }
+  }
+  try {
+    $bx = [int][Math]::Floor($x / $script:W * $script:CropW)
+    $by = [int][Math]::Floor($y / $script:H * $script:CropH)
+    if ($bx -ge 0 -and $by -ge 0 -and $bx -lt $script:CropW -and $by -lt $script:CropH) {
+      $alpha = $script:BgHitBitmap.GetPixel($bx, $by).A
+      return ($alpha -gt 24)
+    }
+  } catch { }
+  return $false
+}
+
+function Get-HoverSeat([System.Windows.Point]$point) {
+  for ($i = 0; $i -lt 6; $i++) {
+    $seat = $script:Seats[$i]
+    if (-not $seat) { continue }
+    $item = $script:SessionById[$seat.id]
+    if (-not $item) { continue }
+    $hb = $script:HitBoxes[$i]
+    if ($point.X -ge $hb.L -and $point.X -le ($hb.L + $hb.W) -and $point.Y -ge $hb.T -and $point.Y -le ($hb.T + $hb.H)) { return $i }
+  }
+  return -1
+}
+
+function Open-Session([string]$id) {
+  try {
+    $uri = "$($script:BridgeUrl)/open?id=$([System.Uri]::EscapeDataString($id))"
+    $response = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 3
+    Write-PetLog "open requested for $id -> HTTP $($response.StatusCode)"
+  } catch {
+    Write-PetLog "open request failed: $($_.Exception.Message)"
+  }
+  try {
+    $proc = Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [System.IntPtr]::Zero } | Select-Object -First 1
+    if ($proc) {
+      $hwnd = $proc.MainWindowHandle
+      if ([WhalePetNative]::IsIconic($hwnd)) { [void][WhalePetNative]::ShowWindow($hwnd, 9) }
+      [void][WhalePetNative]::SetForegroundWindow($hwnd)
+    }
+  } catch { }
+}
+
+function Update-DoorAnimation([double]$now) {
+  $traveling = $false
+  foreach ($s in $script:Seats) {
+    if ($s -and ($s.phase -eq 'in' -or $s.phase -eq 'out')) { $traveling = $true; break }
+  }
+  $frameMs = 1000.0 / 8.0
+  if ($traveling) {
+    if ($script:DoorMode -ne 'opening' -and $script:DoorMode -ne 'open') {
+      $script:DoorMode = 'opening'
+      $script:DoorSince = $now
+      $script:DoorFrame = 1
+    } elseif ($script:DoorMode -eq 'opening' -and ($now - $script:DoorSince) -ge $frameMs) {
+      $script:DoorMode = 'open'
+      $script:DoorFrame = 2
+    }
+  } else {
+    if ($script:DoorMode -eq 'open' -or $script:DoorMode -eq 'opening') {
+      $script:DoorMode = 'closing'
+      $script:DoorSince = $now
+      $script:DoorFrame = 1
+    } elseif ($script:DoorMode -eq 'closing') {
+      if (($now - $script:DoorSince) -ge $frameMs) {
+        $script:DoorMode = 'closed'
+        $script:DoorFrame = 0
+      }
+    } else {
+      $script:DoorFrame = 0
+    }
+  }
+  if ($script:DoorImg) { $script:DoorImg.Source = $script:DoorFrames[$script:DoorFrame] }
+}
+
+function Update-Simulation {
+  $now = $script:Watch.Elapsed.TotalMilliseconds
+  if (-not $script:StateLoaded) { return }
+  $dt = $now - $script:LastTickMs
+  $script:LastTickMs = $now
+  if ($dt -lt 0) { $dt = 0.0 }
+  if ($dt -gt 200.0) { $dt = 200.0 }
+
+  $script:Seats = Reconcile-Seats $script:Seats $script:ActiveIds $script:Hydrated $now
+  $script:Hydrated = $true
+
+  for ($i = 0; $i -lt 6; $i++) {
+    $seat = $script:Seats[$i]
+    if (-not $seat) { Hide-Seat $i; continue }
+    $phase = $seat.phase
+    $key = "$i|$($seat.id)|$phase"
+    $station = $script:Stations[$i]
+
+    if ($phase -eq 'in' -or $phase -eq 'out') {
+      # An arriving whale must wait until the sliding door has reached its
+      # fully open frame, otherwise it would pop out of a half-open door.
+      if ($phase -eq 'in' -and $script:DoorMode -ne 'open') {
+        Hide-Seat $i
+        continue
+      }
+      $start = $script:PhaseStarts[$key]
+      if ($null -eq $start) { $start = $now; $script:PhaseStarts[$key] = $start }
+      $duration = if ($phase -eq 'in') { $station.enterMs } else { $station.exitMs }
+      $progress = if ($duration -le 0) { 1.0 } else { ($now - [double]$start) / $duration }
+      if ($progress -gt 1.0) { $progress = 1.0 }
+      if ($progress -ge 1.0) {
+        $script:PhaseStarts.Remove($key)
+        if ($phase -eq 'in') {
+          $script:Seats[$i] = @{ id = $seat.id; phase = 'at' }
+          $phase = 'at'
+          $key = "$i|$($seat.id)|at"
+        } else {
+          $script:Seats[$i] = $null
+          Hide-Seat $i
+          continue
+        }
+      } else {
+        $points = if ($phase -eq 'in') { $station.path } else { $station.revPath }
+        $pos = Get-PointAlong $points $station.total $progress
+        $anim = if ($phase -eq 'in') { 'enter_run' } else { 'sneak_out' }
+        $flip = Test-MovesLeft $points $station.total $progress
+        Render-Travel $i $pos $anim $now $flip
+        continue
+      }
+    }
+
+    if ($phase -eq 'linger') {
+      $remain = $script:Cooldown[$key]
+      if ($null -eq $remain) { $remain = $script:CooldownMs; $script:Cooldown[$key] = $remain }
+      if (-not $script:InputFocused -and $dt -gt 0.0) {
+        $remain -= $dt
+        $script:Cooldown[$key] = $remain
+      }
+      if ($remain -le 0.0) {
+        $script:Cooldown.Remove($key)
+        $script:PhaseStarts.Remove($key)
+        $script:Seats[$i] = @{ id = $seat.id; phase = 'out' }
+        $script:PhaseStarts["$i|$($seat.id)|out"] = $now
+        $flip = Test-MovesLeft $station.revPath $station.total 0.0
+        Render-Travel $i @{ x = $station.seatX; y = $station.seatY } 'sneak_out' $now $flip
+        continue
+      }
+    }
+
+    $item = $script:SessionById[$seat.id]
+    $state = 'idle'
+    if ($phase -ne 'linger' -and $item -and $item.state -ne 'idle') { $state = [string]$item.state }
+    Render-Seated $i $state $now $item
+  }
+
+  Update-DoorAnimation $now
+
+  if ($now - $script:LastHostCheck -gt 1000.0) {
+    $script:LastHostCheck = $now
+    if (-not (Get-Process -Id $script:HostPid -ErrorAction SilentlyContinue)) { Close-Pet }
+  }
+}
+
+function Hide-Seat([int]$i) {
+  $script:WhaleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:WhaleImgs[$i].ToolTip = $null
+  $script:WhaleImgs[$i].RenderTransform = [System.Windows.Media.Transform]::Identity
+  $script:ChairImgs[$i].Visibility = [System.Windows.Visibility]::Visible
+  $script:OverlayImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:BubbleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:DotImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+}
+
+function Test-MovesLeft($points, [double]$total, [double]$progress) {
+  $p0 = [Math]::Max(0.0, $progress - 0.02)
+  $p1 = [Math]::Min(1.0, $progress + 0.02)
+  if ($p1 -le $p0) { return $false }
+  $a = Get-PointAlong $points $total $p0
+  $b = Get-PointAlong $points $total $p1
+  return (($b.x - $a.x) -lt -0.01)
+}
+
+function Render-Travel([int]$i, $pos, [string]$animName, [double]$now, [bool]$flip) {
+  $anim = $script:Animations[$animName]
+  $frames = $script:WhaleFrames[$animName]
+  $idx = [int]([Math]::Floor(($now + $i * 83.0) / (1000.0 / $anim.fps))) % $anim.frames
+  $img = $script:WhaleImgs[$i]
+  $img.Source = $frames[$idx]
+  $img.Visibility = [System.Windows.Visibility]::Visible
+  if ($flip) { $img.RenderTransform = $script:FlipX } else { $img.RenderTransform = [System.Windows.Media.Transform]::Identity }
+  # Travel frames are chairless: keep the empty swivel chair waiting at the desk.
+  $script:ChairImgs[$i].Visibility = [System.Windows.Visibility]::Visible
+  $seatNow = $script:Seats[$i]
+  if ($seatNow) {
+    $travelItem = $script:SessionById[$seatNow.id]
+    if ($travelItem) {
+      $travelTitle = if ($travelItem.title) { [string]$travelItem.title } else { '未命名会话' }
+      $img.ToolTip = if ($animName -eq 'enter_run') { "赶来中 · $travelTitle" } else { "下班中 · $travelTitle" }
+    } else { $img.ToolTip = $null }
+  } else { $img.ToolTip = $null }
+  $left = (($pos.x - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
+  $top = (($pos.y - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+  Set-ImagePosition $img $left $top
+  [System.Windows.Controls.Panel]::SetZIndex($img, [int][Math]::Round($pos.y))
+  $script:OverlayImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:BubbleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $script:DotImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+}
+
+function Render-Seated([int]$i, [string]$state, [double]$now, $item) {
+  $visual = $script:StateVisuals[$state]
+  if (-not $visual) { $visual = $script:StateVisuals['idle'] }
+  $animName = [string]$visual.anim
+  $anim = $script:Animations[$animName]
+  $frames = $script:WhaleFrames[$animName]
+  $idx = [int]([Math]::Floor(($now + $i * 83.0) / (1000.0 / $anim.fps))) % $anim.frames
+  $img = $script:WhaleImgs[$i]
+  $img.Source = $frames[$idx]
+  $img.Visibility = [System.Windows.Visibility]::Visible
+  $img.RenderTransform = [System.Windows.Media.Transform]::Identity
+  # Seated frames (rows 1-4) include the chair, so hide the standalone empty chair.
+  $script:ChairImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  if ($item) {
+    $seatPhase = ''
+    $seatNow = $script:Seats[$i]
+    if ($seatNow) { $seatPhase = [string]$seatNow.phase }
+    $tipStatus = if ($seatPhase -eq 'linger') { '玩一会儿' } else { [string]$script:StatusLabels[$state] }
+    if (-not $tipStatus) { $tipStatus = '空闲' }
+    $tipTitle = if ($item.title) { [string]$item.title } else { '未命名会话' }
+    $img.ToolTip = "$tipStatus · $tipTitle"
+  } else {
+    $img.ToolTip = $null
+  }
+
+  $station = $script:Stations[$i]
+  $left = (($station.seatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
+  $top = (($station.seatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+  Set-ImagePosition $img $left $top
+  [System.Windows.Controls.Panel]::SetZIndex($img, [int]$station.seatY)
+
+  $overlayImg = $script:OverlayImgs[$i]
+  if ($visual.overlay) {
+    $ovName = [string]$visual.overlay
+    $ovAnim = $script:OverlayAnims[$ovName]
+    $ovFrames = $script:OverlayFrames[$ovName]
+    $ovIdx = [int]([Math]::Floor(($now + $i * 61.0) / (1000.0 / $ovAnim.fps))) % $ovAnim.frames
+    $overlayImg.Source = $ovFrames[$ovIdx]
+    $overlayImg.Visibility = [System.Windows.Visibility]::Visible
+  } else {
+    $overlayImg.Visibility = [System.Windows.Visibility]::Collapsed
+  }
+
+  $bubbleImg = $script:BubbleImgs[$i]
+  if ($visual.bubble) {
+    $bubName = [string]$visual.bubble
+    $bubbleImg.Source = $script:EffectFrames[$bubName]
+    $bubbleImg.Visibility = [System.Windows.Visibility]::Visible
+    $offset = $script:EffectOffsets[$bubName]
+    $bob = 0.0
+    if ($bubName -eq 'alert_bubble') { $bob = [Math]::Sin($now / 190.0 + $i) * 2.6 }
+    elseif ($bubName -eq 'slack_bubble') { $bob = [Math]::Sin($now / 420.0 + $i) * 2.4 }
+    elseif ($bubName -eq 'music_note') { $bob = [Math]::Sin($now / 380.0 + $i * 1.4) * 2.8 }
+    $cx = $station.seatX + [double]$offset[0]
+    $cy = $station.seatY + [double]$offset[1] + $bob
+    $half = ($script:EffectSize * $script:EffectScale) / 2.0
+    Set-ImagePosition $bubbleImg (($cx - $half - $script:CropX) * $script:S) (($cy - $half - $script:CropY) * $script:S)
+  } else {
+    $bubbleImg.Visibility = [System.Windows.Visibility]::Collapsed
+  }
+
+  $dotImg = $script:DotImgs[$i]
+  if ($visual.dot) {
+    $dotName = [string]$visual.dot
+    $dotImg.Source = $script:EffectFrames[$dotName]
+    $dotImg.Visibility = [System.Windows.Visibility]::Visible
+    $offset = $script:EffectOffsets[$dotName]
+    $cx = $station.seatX + [double]$offset[0]
+    $cy = $station.seatY + [double]$offset[1]
+    $half = ($script:EffectSize * $script:EffectScale) / 2.0
+    Set-ImagePosition $dotImg (($cx - $half - $script:CropX) * $script:S) (($cy - $half - $script:CropY) * $script:S)
+  } else {
+    $dotImg.Visibility = [System.Windows.Visibility]::Collapsed
+  }
+}
+
+function Update-Tooltip {
+  if ($script:Dragging) {
+    if ($script:TipBorder.Visibility -ne [System.Windows.Visibility]::Collapsed) { $script:TipBorder.Visibility = [System.Windows.Visibility]::Collapsed }
+    return
+  }
+  $point = [System.Windows.Input.Mouse]::GetPosition($script:Window)
+  $hover = Get-HoverSeat $point
+  if ($hover -lt 0) {
+    if ($script:TipText.Text -ne '') {
+      $script:TipText.Text = ''
+      $script:TipBorder.Visibility = [System.Windows.Visibility]::Collapsed
+    }
+    return
+  }
+  $seat = $script:Seats[$hover]
+  $item = $script:SessionById[$seat.id]
+  $status = if ($seat.phase -eq 'in') { '赶来中' } elseif ($seat.phase -eq 'linger') { '玩一会儿' } else { $script:StatusLabels[[string]$item.state] }
+  if (-not $status) { $status = '空闲' }
+  $title = if ($item.title) { [string]$item.title } else { '未命名会话' }
+  $text = "$status · $title"
+  if ($script:TipText.Text -ne $text) {
+    $script:TipText.Text = $text
+    $script:TipBorder.Visibility = [System.Windows.Visibility]::Visible
+  }
+}
+
+function Read-StateFile {
+  try {
+    if (-not (Test-Path -LiteralPath $script:StateFile)) { return }
+    $info = Get-Item -LiteralPath $script:StateFile -ErrorAction Stop
+    $sig = "$($info.LastWriteTimeUtc.Ticks):$($info.Length)"
+    if ($sig -eq $script:LastStateSig) { return }
+    $stream = New-Object System.IO.FileStream($script:StateFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+    $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+    try { $raw = $reader.ReadToEnd() } finally { $reader.Close(); $stream.Close() }
+    $payload = $raw | ConvertFrom-Json
+    if (-not $payload) { return }
+    if ($payload.instanceId -and [string]$payload.instanceId -ne $script:InstanceId) {
+      Write-PetLog 'state instanceId mismatch; exiting old pet'
+      Close-Pet
+      return
+    }
+    $script:LastStateSig = $sig
+    $sessions = @()
+    $map = @{}
+    if ($payload.sessions) {
+      foreach ($item in $payload.sessions) {
+        $entry = @{ id = [string]$item.id; title = [string]$item.title; state = [string]$item.state; updatedAt = [double]$item.updatedAt }
+        $sessions += $entry
+        $map[$entry.id] = $entry
+      }
+    }
+    $script:Sessions = $sessions
+    $script:SessionById = $map
+    $active = @()
+    foreach ($s in $sessions) { if ($s.state -ne 'idle') { $active += $s.id } }
+    $script:ActiveIds = $active
+    $script:InputFocused = [bool]$payload.inputFocused
+    $script:StateLoaded = $true
+  } catch {
+    Write-PetLog "state read failed: $($_.Exception.Message)"
+  }
+}
+
+function Apply-OfficeRegion {
+  try {
+    $helper = New-Object System.Windows.Interop.WindowInteropHelper($script:Window)
+    $info = ''
+    $ok = [WhalePetRegion]::Apply($script:BgPath, $helper.Handle, [byte]24, [ref]$info)
+    $script:RegionInfo = $info
+    Write-PetLog ("office region applied ok={0} info={1}" -f $ok, $info)
+  } catch {
+    Write-PetLog "office region failed: $($_.Exception.Message)"
+  }
+}
+
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+
+if (-not ('WhalePetNative' -as [type])) {
+  Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class WhalePetNative {
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  public static readonly IntPtr HTCLIENT = new IntPtr(2);
+  public static readonly IntPtr HTTRANSPARENT = new IntPtr(-1);
+}
+"@
+}
+
+if (-not ('WhalePetRegion' -as [type])) {
+  Add-Type -ReferencedAssemblies System.Drawing @"
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+public static class WhalePetRegion {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+  [DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr dst, IntPtr src1, IntPtr src2, int mode);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr h);
+  [DllImport("gdi32.dll")] static extern int OffsetRgn(IntPtr rgn, int x, int y);
+  [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hwnd, IntPtr rgn, bool redraw);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out RECT r);
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref POINT p);
+  public static bool Apply(string pngPath, IntPtr hwnd, byte threshold, out string info) {
+    try {
+      RECT wr, cr;
+      GetWindowRect(hwnd, out wr);
+      GetClientRect(hwnd, out cr);
+      POINT origin = new POINT();
+      ClientToScreen(hwnd, ref origin);
+      int offX = origin.X - wr.Left;
+      int offY = origin.Y - wr.Top;
+      int w = cr.Right - cr.Left;
+      int h = cr.Bottom - cr.Top;
+      if (w <= 0 || h <= 0) { info = "zero client"; return false; }
+      IntPtr rgn = CreateRectRgn(0, 0, 0, 0);
+      using (var bmp = new Bitmap(pngPath)) {
+        int sw = bmp.Width;
+        int sh = bmp.Height;
+        for (int y = 0; y < h; y++) {
+          int sy = (int)((long)y * sh / h);
+          bool inRun = false;
+          int start = 0;
+          for (int x = 0; x <= w; x++) {
+            bool opaque = false;
+            if (x < w) {
+              int sx = (int)((long)x * sw / w);
+              opaque = bmp.GetPixel(sx, sy).A > threshold;
+            }
+            if (opaque && !inRun) { inRun = true; start = x; }
+            else if (!opaque && inRun) {
+              inRun = false;
+              IntPtr run = CreateRectRgn(start, y, x, y + 1);
+              CombineRgn(rgn, rgn, run, 2);
+              DeleteObject(run);
+            }
+          }
+        }
+      }
+      if (offX != 0 || offY != 0) OffsetRgn(rgn, offX, offY);
+      SetWindowRgn(hwnd, rgn, true);
+      info = w + "x" + h + " offset=" + offX + "," + offY;
+      return true;
+    } catch (Exception e) {
+      info = e.Message;
+      return false;
+    }
+  }
+}
+"@
+}
+
+$script:WhaleImgs = @()
+$script:ChairImgs = @()
+$script:OverlayImgs = @()
+$script:BubbleImgs = @()
+$script:DotImgs = @()
+$script:DoorImg = $null
+$script:DoorFrames = @()
+$script:DoorMode = 'closed'
+$script:DoorFrame = 0
+$script:DoorSince = 0.0
+$script:TipBorder = $null
+$script:TipText = $null
+$script:Timer = $null
+$script:Seats = @($null, $null, $null, $null, $null, $null)
+$script:Sessions = @()
+$script:SessionById = @{}
+$script:ActiveIds = @()
+$script:InputFocused = $false
+$script:StateLoaded = $false
+$script:Hydrated = $false
+$script:PhaseStarts = @{}
+$script:Cooldown = @{}
+$script:Watch = [System.Diagnostics.Stopwatch]::StartNew()
+$script:LastTickMs = 0.0
+$script:LastStateSig = ''
+$script:LastHostCheck = 0.0
+$script:Down = $false
+$script:Dragging = $false
+$script:DownScreen = $null
+$script:DownLeft = 0.0
+$script:DownTop = 0.0
+$script:DownLocal = $null
+
+try {
+  Write-PetLog "starting desktop pet state=$StateFile bridge=$BridgeUrl hostPid=$HostPid"
+
+  $app = New-Object System.Windows.Application
+  $app.ShutdownMode = [System.Windows.ShutdownMode]::OnMainWindowClose
+
+  $window = New-Object System.Windows.Window
+  $script:Window = $window
+  $window.Title = 'DSH Whale Pet'
+  $window.Width = $script:W
+  $window.Height = $script:H
+  $window.WindowStyle = [System.Windows.WindowStyle]::None
+  $window.AllowsTransparency = $false
+  $window.Background = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(29, 39, 48))
+  $window.Topmost = $true
+  $window.ShowInTaskbar = $false
+  $window.ResizeMode = [System.Windows.ResizeMode]::NoResize
+  $window.ShowActivated = $false
+  $window.UseLayoutRounding = $true
+  $window.SnapsToDevicePixels = $true
+
+  $canvas = New-Object System.Windows.Controls.Canvas
+  $canvas.Background = [System.Windows.Media.Brushes]::Transparent
+  $canvas.Width = $script:W
+  $canvas.Height = $script:H
+  $window.Content = $canvas
+
+  $bgPath = Join-Path $AssetsDir 'office_bg_cutout.png'
+  $script:BgPath = $bgPath
+  $whalePath = Join-Path $AssetsDir 'whale_spritesheet.png'
+  $effectPath = Join-Path $AssetsDir 'effects_spritesheet.png'
+  $overlayPath = Join-Path $AssetsDir 'screen_overlays.png'
+  $chairPath = Join-Path $AssetsDir 'empty_chair.png'
+  $doorPath = Join-Path $AssetsDir 'door_anim.png'
+  # Clone through a non-locking stream so hot-swapping pet assets never hits a file lock.
+  $bgStream = New-Object System.IO.FileStream($bgPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+  try {
+    $bgTmp = New-Object System.Drawing.Bitmap($bgStream)
+    try { $script:BgHitBitmap = New-Object System.Drawing.Bitmap($bgTmp) } finally { $bgTmp.Dispose() }
+  } finally { $bgStream.Close() }
+
+  $bgSheet = Load-Bitmap $bgPath
+  $whaleSheet = Load-Bitmap $whalePath
+  $effectSheet = Load-Bitmap $effectPath
+  $overlaySheet = Load-Bitmap $overlayPath
+  $chairSheet = Load-Bitmap $chairPath
+  $doorSheet = Load-Bitmap $doorPath
+
+  $bgImage = New-Object System.Windows.Controls.Image
+  $bgImage.Source = $bgSheet
+  $bgImage.Width = $script:W
+  $bgImage.Height = $script:H
+  $bgImage.Stretch = [System.Windows.Media.Stretch]::Fill
+  [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($bgImage, [System.Windows.Media.BitmapScalingMode]::HighQuality)
+  [System.Windows.Controls.Canvas]::SetLeft($bgImage, 0.0)
+  [System.Windows.Controls.Canvas]::SetTop($bgImage, 0.0)
+  [System.Windows.Controls.Panel]::SetZIndex($bgImage, 0)
+  [void]$canvas.Children.Add($bgImage)
+
+  # v1.3 sliding glass door: 3 frames (240x320 each) on top of background,
+  # below screen overlays / chairs / whales, at native top-left (360,150).
+  $script:DoorFrames = @(
+    (New-Crop $doorSheet 0 0 240 320),
+    (New-Crop $doorSheet 240 0 240 320),
+    (New-Crop $doorSheet 480 0 240 320)
+  )
+  $doorImg = New-Object System.Windows.Controls.Image
+  $doorImg.Source = $script:DoorFrames[0]
+  $doorImg.Width = 240.0 * $script:S
+  $doorImg.Height = 320.0 * $script:S
+  $doorImg.Stretch = [System.Windows.Media.Stretch]::Fill
+  [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($doorImg, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+  Set-ImagePosition $doorImg ((360.0 - $script:CropX) * $script:S) ((150.0 - $script:CropY) * $script:S)
+  [System.Windows.Controls.Panel]::SetZIndex($doorImg, 1)
+  [void]$canvas.Children.Add($doorImg)
+  $script:DoorImg = $doorImg
+
+  $script:WhaleFrames = @{}
+  foreach ($name in $script:Animations.Keys) {
+    $def = $script:Animations[$name]
+    $frames = @()
+    for ($f = 0; $f -lt $def.frames; $f++) {
+      $frames += New-Crop $whaleSheet ($f * 40) ($def.row * 40) 40 40
+    }
+    $script:WhaleFrames[$name] = $frames
+  }
+
+  $script:EffectFrames = @{
+    alert_bubble = New-Crop $effectSheet 0 0 16 16
+    unread_dot   = New-Crop $effectSheet 16 0 16 16
+    slack_bubble = New-Crop $effectSheet 32 0 16 16
+    music_note   = New-Crop $effectSheet 48 0 16 16
+  }
+
+  $script:OverlayFrames = @{}
+  foreach ($ovName in $script:OverlayAnims.Keys) {
+    $ovAnim = $script:OverlayAnims[$ovName]
+    $ovFrames = @()
+    for ($f = 0; $f -lt $ovAnim.frames; $f++) {
+      $ovFrames += New-Crop $overlaySheet ($f * 80) ($ovAnim.row * 90) 80 90
+    }
+    $script:OverlayFrames[$ovName] = $ovFrames
+  }
+
+  $whaleSize = 40.0 * $script:WhaleScale * $script:S
+  $overlayW = 80.0 * $script:S
+  $overlayH = 90.0 * $script:S
+  $effectDisplay = $script:EffectSize * $script:EffectScale * $script:S
+  $script:FlipX = New-Object System.Windows.Media.ScaleTransform(-1.0, 1.0)
+
+  for ($i = 0; $i -lt 6; $i++) {
+    $station = $script:Stations[$i]
+
+    $ov = New-Object System.Windows.Controls.Image
+    $ov.Width = $overlayW
+    $ov.Height = $overlayH
+    $ov.Stretch = [System.Windows.Media.Stretch]::Fill
+    $ov.Visibility = [System.Windows.Visibility]::Collapsed
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($ov, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    $ovLeft = (($station.monX - 40.0) - $script:CropX) * $script:S
+    $ovTop = (($station.monY - 45.0) - $script:CropY) * $script:S
+    Set-ImagePosition $ov $ovLeft $ovTop
+    [System.Windows.Controls.Panel]::SetZIndex($ov, 1)
+    [void]$canvas.Children.Add($ov)
+    $script:OverlayImgs += $ov
+
+    $chair = New-Object System.Windows.Controls.Image
+    $chair.Source = $chairSheet
+    $chair.Width = $whaleSize
+    $chair.Height = $whaleSize
+    $chair.Stretch = [System.Windows.Media.Stretch]::Fill
+    $chair.Visibility = [System.Windows.Visibility]::Visible
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($chair, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    $chairLeft = (($station.seatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
+    $chairTop = (($station.seatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+    Set-ImagePosition $chair $chairLeft $chairTop
+    [System.Windows.Controls.Panel]::SetZIndex($chair, ([int][Math]::Round($station.seatY) - 1))
+    [void]$canvas.Children.Add($chair)
+    $script:ChairImgs += $chair
+
+    $whale = New-Object System.Windows.Controls.Image
+    $whale.Width = $whaleSize
+    $whale.Height = $whaleSize
+    $whale.RenderTransformOrigin = New-Object System.Windows.Point(0.5, 0.5)
+    $whale.Stretch = [System.Windows.Media.Stretch]::Fill
+    $whale.Visibility = [System.Windows.Visibility]::Collapsed
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($whale, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    [void]$canvas.Children.Add($whale)
+    $script:WhaleImgs += $whale
+
+    $bubble = New-Object System.Windows.Controls.Image
+    $bubble.Width = $effectDisplay
+    $bubble.Height = $effectDisplay
+    $bubble.Stretch = [System.Windows.Media.Stretch]::Fill
+    $bubble.Visibility = [System.Windows.Visibility]::Collapsed
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($bubble, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    [System.Windows.Controls.Panel]::SetZIndex($bubble, 1000)
+    [void]$canvas.Children.Add($bubble)
+    $script:BubbleImgs += $bubble
+
+    $dot = New-Object System.Windows.Controls.Image
+    $dot.Width = $effectDisplay
+    $dot.Height = $effectDisplay
+    $dot.Stretch = [System.Windows.Media.Stretch]::Fill
+    $dot.Visibility = [System.Windows.Visibility]::Collapsed
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($dot, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    [System.Windows.Controls.Panel]::SetZIndex($dot, 1001)
+    [void]$canvas.Children.Add($dot)
+    $script:DotImgs += $dot
+  }
+
+  $tipBorder = New-Object System.Windows.Controls.Border
+  $tipBorder.Width = ($script:W - 20.0)
+  $tipBorder.Height = 18.0
+  $tipBorder.CornerRadius = New-Object System.Windows.CornerRadius(6)
+  $tipBorder.Background = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(225, 12, 17, 29))
+  $tipBorder.Padding = New-Object System.Windows.Thickness(4, 1, 4, 1)
+  $tipBorder.IsHitTestVisible = $false
+  $tipBorder.Visibility = [System.Windows.Visibility]::Collapsed
+  [System.Windows.Controls.Canvas]::SetLeft($tipBorder, 10.0)
+  [System.Windows.Controls.Canvas]::SetTop($tipBorder, ($script:H - 22.0))
+  [System.Windows.Controls.Panel]::SetZIndex($tipBorder, 2000)
+  $tipText = New-Object System.Windows.Controls.TextBlock
+  $tipText.Text = ''
+  $tipText.Foreground = [System.Windows.Media.Brushes]::White
+  $tipText.FontFamily = New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI')
+  $tipText.FontSize = 10.5
+  $tipText.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+  $tipText.TextAlignment = [System.Windows.TextAlignment]::Center
+  $tipText.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+  $tipBorder.Child = $tipText
+  [void]$canvas.Children.Add($tipBorder)
+  $script:TipBorder = $tipBorder
+  $script:TipText = $tipText
+
+  $window.ContextMenu = $null
+  $menu = New-Object System.Windows.Controls.ContextMenu
+  $menuBack = New-Object System.Windows.Controls.MenuItem
+  $menuBack.Header = '回到右下角'
+  $menuBack.Add_Click({ Reset-PetPosition })
+  $menuQuit = New-Object System.Windows.Controls.MenuItem
+  $menuQuit.Header = '退出桌宠'
+  $menuQuit.Add_Click({ Close-Pet })
+  [void]$menu.Items.Add($menuBack)
+  [void]$menu.Items.Add($menuQuit)
+  $window.ContextMenu = $menu
+
+  $window.Add_SourceInitialized({
+    try { Apply-OfficeRegion } catch { Write-PetLog "region install failed: $($_.Exception.Message)" }
+  })
+  $window.Add_ContentRendered({
+    try { Apply-OfficeRegion } catch { Write-PetLog "region apply failed: $($_.Exception.Message)" }
+  })
+
+  $window.Add_MouseLeftButtonDown({
+    param($s, $e)
+    $script:Down = $true
+    $script:Dragging = $false
+    $local = $e.GetPosition($script:Window)
+    $script:DownLocal = $local
+    $script:DownScreen = $script:Window.PointToScreen($local)
+    $script:DownLeft = [double]$script:Window.Left
+    $script:DownTop = [double]$script:Window.Top
+    [void][System.Windows.Input.Mouse]::Capture($script:Window)
+    if ($script:TipBorder) { $script:TipBorder.Visibility = [System.Windows.Visibility]::Collapsed }
+    $e.Handled = $true
+  })
+
+  $window.Add_MouseMove({
+    param($s, $e)
+    if (-not $script:Down) { return }
+    $local = $e.GetPosition($script:Window)
+    $screen = $script:Window.PointToScreen($local)
+    $dx = $screen.X - $script:DownScreen.X
+    $dy = $screen.Y - $script:DownScreen.Y
+    if (-not $script:Dragging -and ([Math]::Abs($dx) -gt 4 -or [Math]::Abs($dy) -gt 4)) {
+      $script:Dragging = $true
+    }
+    if ($script:Dragging) {
+      $dpi = Get-DpiScale
+      $script:Window.Left = $script:DownLeft + ($dx / $dpi.X)
+      $script:Window.Top = $script:DownTop + ($dy / $dpi.Y)
+    }
+    $e.Handled = $true
+  })
+
+  $window.Add_MouseLeftButtonUp({
+    param($s, $e)
+    try {
+      if (-not $script:Down) { return }
+      $wasDragging = $script:Dragging
+      $downLocal = $script:DownLocal
+      $script:Down = $false
+      $script:Dragging = $false
+      try { $script:Window.ReleaseMouseCapture() } catch { }
+      if ($wasDragging) {
+        Save-Position
+      } else {
+        $hit = Get-HoverSeat $downLocal
+        if ($hit -ge 0) {
+          $seat = $script:Seats[$hit]
+          if ($seat) {
+            Write-PetLog "pet clicked seat=$hit session=$($seat.id)"
+            Open-Session ([string]$seat.id)
+          }
+        }
+      }
+      $e.Handled = $true
+    } catch {
+      Write-PetLog "mouse up error: $($_.Exception.Message)"
+    }
+  })
+
+  $window.Add_Closing({
+    param($s, $e)
+    Save-Position
+    Write-PetLog 'window closing'
+  })
+
+  $pos = Load-Position
+  $window.Left = $pos.Left
+  $window.Top = $pos.Top
+
+  $script:Timer = New-Object System.Windows.Threading.DispatcherTimer
+  $script:Timer.Interval = [TimeSpan]::FromMilliseconds(40)
+  $script:Timer.Add_Tick({
+    try {
+      Read-StateFile
+      Update-Simulation
+    } catch {
+      $nowErr = Get-Date
+      if (-not $script:LastErrorLog -or ($nowErr - $script:LastErrorLog).TotalSeconds -gt 5) {
+        $script:LastErrorLog = $nowErr
+        Write-PetLog "tick error: $($_.Exception.ToString())"
+      }
+    }
+  })
+
+  if ($DebugRenderPath) {
+    Write-PetLog "debug render to $DebugRenderPath"
+    Read-StateFile
+    $script:LastTickMs = $script:Watch.Elapsed.TotalMilliseconds
+    if ($DebugTravel) { $script:Hydrated = $true }
+    Update-Simulation
+    if ($DebugTravel) {
+      Update-DoorAnimation ($script:Watch.Elapsed.TotalMilliseconds + 250.0)
+      Update-Simulation
+    }
+    $canvas.Measure((New-Object System.Windows.Size($script:W, $script:H)))
+    $canvas.Arrange((New-Object System.Windows.Rect(0, 0, $script:W, $script:H)))
+    $canvas.UpdateLayout()
+    $rtb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap(940, 688, 384, 384, [System.Windows.Media.PixelFormats]::Pbgra32)
+    $rtb.Render($canvas)
+    $encoder = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+    [void]$encoder.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+    $stream = [System.IO.File]::Create($DebugRenderPath)
+    try { $encoder.Save($stream) } finally { $stream.Close() }
+    Write-PetLog 'debug render done'
+    exit 0
+  }
+
+  Write-PetLog 'showing window'
+  $window.Show()
+  $script:Timer.Start()
+  $app.Run() | Out-Null
+  Write-PetLog 'dispatcher exited'
+} catch {
+  Write-PetLog "FATAL: $($_.Exception.ToString())"
+  exit 1
+}

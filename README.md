@@ -1,0 +1,95 @@
+# 鲸鱼工位 · Whale Desks
+
+[![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-plugin-4c6ef5)](#安装)
+[![Windows](https://img.shields.io/badge/platform-Windows-0078d4)](#运行环境)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+一个住在 DSH（DeepSeek Harness）窗口之外的**无边框像素鲸鱼办公室桌宠**。它不占任务栏、不挡透明处的鼠标点击；六只小鲸鱼坐在会旋转的办公椅上，实时显示你最关心的会话有没有在干活、在等你审批，还是已经完工但还没看。鲸鱼进出时，玻璃门会滑开并洒下一道走廊光。
+
+A borderless pixel-art whale-office desktop pet for DeepSeek Harness on Windows. It lives outside the DSH window, shows live session states on six swivel-chair workstations, opens a sliding glass door when whales come and go, and quietly sneaks out after you've read a finished session.
+
+![鲸鱼工位桌宠预览：像素鲸鱼在办公室里工作、等审批、摸鱼、溜走](docs/preview.png)
+
+> **版本说明**：插件代码版本 **0.1.0**；美术素材来自 **DSH Pixel Whale Office Assets v1.3.0**（由 Gemini 协助生成）。素材版本和代码版本分开记。
+
+## 它能做什么
+
+- **不嵌在 DSH 里**：独立的桌面顶层窗口，按办公室轮廓裁形，没有矩形底板和标题栏；透明处可以直接点到后面的窗口。
+- **六只鲸鱼实时映射会话状态**
+  - 正在运行：坐进朝桌的旋转椅里敲键盘，显示器滚动青色代码行；
+  - 等你审批／回答／处理：转椅转过来面对你、举小手，红色感叹号和琥珀色提示屏；
+  - 已完工但还没看：和椅子一起左右摇摆，戴墨镜、端白咖啡杯，显示器上玩贪吃蛇追红苹果；
+  - 看完了，正在“玩一会儿”：转椅轻转、眨眼、飘音符，默认 20 秒（你聚焦在聊天输入框时计时暂停）；
+  - 玩够了：不带椅子的小鲸鱼沿原路溜回大门；新会话开工则从门口跑进来。
+- **真的会开的门**：有鲸鱼赶来或离开时，右侧玻璃门扇滑开（半开→全开，带走廊光），确认完全打开后才让鲸鱼从门洞通过；所有在途鲸鱼都进出完，门再缓缓合上。
+- **点击、拖动和提示**：点鲸鱼在 DSH 里打开对应会话并前置窗口；拖动办公室可移动并记住位置；悬停鲸鱼有“状态 · 会话标题”提示；右键可“回到右下角”或“退出桌宠”。
+- **稳定又讲义气的工位**：按会话 ID 的 SHA-1 稳定分配首选工位；原座位被别的鲸鱼占了就顺延找空位，不赶人；六席全满时让“玩一会儿”里最久的那只提前下班腾位；所有会话都在干活时新来的在门口等。同一会话跑掉后再回来，仍优先回原工位。
+- **会自己走对方向**：后来居上的鲸鱼沿路径向左走时自动水平翻面，不会再看到倒车出场。
+- **说关就关**：插件列表里有开关。关掉时桌宠窗口关闭、本机桥接端口释放、临时状态文件清理；打开时重新启动并自动连接 Web 端状态流。
+
+## 安装
+
+要求：Windows 10/11 桌面版 DeepSeek Harness（在 DSH Desktop 上开发和测试；版本 0.3.0-rc.2 时代）。不需要管理员权限，也不需要额外装 Node 包或 PowerShell 模块——WPF 和 Windows PowerShell 5.1 是系统自带的。
+
+1. 把本仓库下载/克隆到本地一个**不会被随手删掉**的目录（`git clone https://github.com/CheeseAgent/dsh-whale-office.git`）。
+2. 打开 DSH 的 **插件（Plugins）→ 添加插件（Add plugin）→ 选择本地目录**，选中包含 `package.json` 的仓库根目录；或者让 DSH 里的 agent 用插件管理器的 `install_bundle` 指向这个目录。
+3. 在插件列表里找到 **鲸鱼工位 / Whale desks**，确认开关打开。桌宠应出现在桌面右下角（`%LOCALAPPDATA%\dsh-whale-pet\position.json` 会记住之后拖动的位置）。
+4. 如需重新加载：在插件列表关一下再打开即可。
+
+> 本项目目前通过 GitHub 分发，没有发布到 npm。安装时 DSH 会以本地目录链接的方式加载它。卸载/删除前请先在插件列表关闭。
+
+## 使用
+
+| 操作 | 效果 |
+| --- | --- |
+| 左键点鲸鱼 | 在 DSH 中打开该会话，并尝试把 DSH 主窗口带到前台 |
+| 按住办公室内部拖动 | 移动桌宠位置，松手保存 |
+| 鼠标悬停鲸鱼 | 显示“当前状态 · 会话标题” |
+| 右键 | `回到右下角` / `退出桌宠` |
+| 插件列表开关 | 关闭：桌宠退出、桥接释放、临时状态清理；打开：重新出现并恢复同步 |
+
+**没有在干活的时候鲸鱼都在哪？** 空闲会话不占工位；你刚看完的会话会让鲸鱼留在原位玩 20 秒再溜走。点开一个还在运行的会话不会让它停止敲键盘——只有会话真正结束/空闲后，它才进入“玩一会儿”。
+
+## 运行环境
+
+- **Windows 10/11**：桌宠是 Windows PowerShell 5.1 + WPF 写的独立进程（`powershell.exe -STA`），通过 `SetWindowRgn` 把窗口裁成办公室轮廓；不依赖浏览器渲染。
+- **DSH Desktop**：Host 半在 `127.0.0.1:39527–39540` 中找一个可用端口起本机桥接，并监听 DSH 的关闭/插件卸载；Web 渲染端运行时发布会话列表与输入框焦点。DSH 完全退出时桌宠跟着退出。
+- **没有第三方依赖**，全部美术资源已经随包附带（`pet/` 与 `lib/assets/`）；运行时不联网（只在本机回环通信）。
+
+## 目录结构
+
+```text
+dsh-whale-office/
+├─ index.js                  Host half: loopback bridge + spawn pet process
+├─ client.js                 Web half: publish session states, receive open commands
+├─ cordis.patch.yml          DSH bundle patch (row id: whale-office)
+├─ package.json              DSH plugin/bundle manifest, version 0.1.0
+├─ locale/{zh,en}.json       Plugin list title/description; detail preview pointers
+├─ icon.png                  Plugin icon
+├─ pet/
+│  ├─ desktop-pet.ps1        Windows PowerShell 5.1 + WPF desktop pet
+│  ├─ office_bg_cutout.png   v1.3 transparent office background, cropped 940×688
+│  ├─ whale_spritesheet.png  v1.3 redesigned whale+chair frames (240×240)
+│  ├─ empty_chair.png        v1.3 swivel chair (40×40)
+│  ├─ effects_spritesheet.png / screen_overlays.png
+│  └─ door_anim.png          v1.3 sliding glass door, 3 frames (720×320)
+├─ lib/assets/               Original v1.3.0 assets, content-hashed, exported via ./assets/*
+├─ docs/
+│  ├─ DETAIL.md              Full architecture and behavior notes (中文)
+│  ├─ PREVIEW.md / PREVIEW.zh.md / preview.png
+└─ LICENSE                   MIT
+```
+
+## 实现小抄
+
+- **Host ↔ Web**：`client.js` 只订阅会话列表、工作区列表、会话状态与输入框焦点，把 `{sessions,inputFocused}` 同步给本机桥接；点击鲸鱼时 Host 通过 SSE `whale-open` 把会话 ID 广播回 Web 端，由 `uiWorkspace.openSession(id)` 打开。
+- **状态来源**：运行中、等待审批/回答、完工未读/失败均来自 DSH 提供的会话状态；子代理、空白、已归档会话不显示。它只读取会话数据，不写会话记录。
+- **桌宠渲染**：窗口 235×172 DIP；鲸鱼/椅子 42 DIP（40px × 4.2 × 0.25）；显示器覆盖层 80×90 → 20×22.5 DIP；门 240×320 → 60×80 DIP；全部最近邻采样保持像素感。帧率/帧数/坐标来自素材 `config.json`，详见 [docs/DETAIL.md](docs/DETAIL.md)。
+- **已知限制**：只支持 Windows；美术素材为 v1.3.0 的固定内容；若 DSH 关闭到没有页面渲染，桌宠保留最后状态，重新打开页面后恢复同步；“玩一会儿”的 20 秒倒计时会在聊天输入框聚焦时暂停。
+
+## 许可
+
+- **代码**：MIT，见 [LICENSE](LICENSE)。
+- **像素素材**：DSH Pixel Whale Office Assets **v1.3.0**（随包附带，含办公室背景、鲸鱼/旋转椅、空椅、显示器覆盖层、特效图标和滑动门帧）。素材由本项目的作者通过 Gemini 生成并随插件分发。
+
+欢迎提 Issue 或 PR 一起把这只小鲸鱼养得更好。
