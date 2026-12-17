@@ -553,6 +553,51 @@ function Get-PathTotal($points) {
   return $total
 }
 
+function ConvertTo-RoutePoints($rawPoints) {
+  $route = @()
+  foreach ($pt in @($rawPoints)) {
+    if ($null -eq $pt) { continue }
+    $route += @{ x = [double]$pt[0]; y = [double]$pt[1] }
+  }
+  return ,$route
+}
+
+function Get-RouteBackFromDistance($points, [double]$total, [double]$travelled) {
+  $dist = [Math]::Max(0.0, [Math]::Min($total, $travelled))
+  $acc = 0.0
+  for ($j = 1; $j -lt $points.Count; $j++) {
+    $a = $points[$j - 1]; $b = $points[$j]
+    $seg = [Math]::Sqrt([Math]::Pow([double]$b.x - [double]$a.x, 2) + [Math]::Pow([double]$b.y - [double]$a.y, 2))
+    if ($acc + $seg -ge $dist -or $j -eq $points.Count - 1) {
+      $remain = [Math]::Max(0.0, [Math]::Min($seg, $dist - $acc))
+      $t = if ($seg -gt 0) { $remain / $seg } else { 0.0 }
+      $back = @(@{ x = [double]$a.x + ([double]$b.x - [double]$a.x) * $t; y = [double]$a.y + ([double]$b.y - [double]$a.y) * $t })
+      for ($r = $j - 1; $r -ge 0; $r--) { $back += $points[$r] }
+      return ,$back
+    }
+    $acc += $seg
+  }
+  return ,@($points[0])
+}
+
+function Set-PetTooltip($img, [string]$text) {
+  if (-not $text) { $img.ToolTip = $null; return }
+  $tipObj = New-Object System.Windows.Controls.ToolTip
+  $tipObj.Content = $text
+  if ($script:UiFont) { $tipObj.FontFamily = $script:UiFont }
+  $tipObj.FontSize = 12.0
+  $tipObj.Background = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(245, 18, 24, 34))
+  $tipObj.Foreground = [System.Windows.Media.Brushes]::White
+  $tipObj.BorderBrush = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(255, 96, 165, 250))
+  $tipObj.BorderThickness = New-Object System.Windows.Thickness(1.0)
+  $tipObj.Padding = New-Object System.Windows.Thickness(6, 2, 6, 2)
+  try {
+    [System.Windows.Media.TextOptions]::SetTextFormattingMode($tipObj, [System.Windows.Media.TextFormattingMode]::Display)
+    [System.Windows.Media.TextOptions]::SetTextRenderingMode($tipObj, [System.Windows.Media.TextRenderingMode]::Aliased)
+  } catch { }
+  $img.ToolTip = $tipObj
+}
+
 function Render-IdleWhale([int]$i, [string]$animName, [double]$now, $pos, [bool]$flip, [string]$tip) {
   $anim = $script:IdleAnims[$animName]
   $frames = $script:IdleFrames[$animName]
@@ -562,7 +607,7 @@ function Render-IdleWhale([int]$i, [string]$animName, [double]$now, $pos, [bool]
   $img.Visibility = [System.Windows.Visibility]::Visible
   $img.Opacity = 1.0
   $img.Opacity = 1.0
-  $img.ToolTip = $tip
+  Set-PetTooltip $img $tip
   if ($flip) { $img.RenderTransform = $script:FlipX } else { $img.RenderTransform = [System.Windows.Media.Transform]::Identity }
   $left = (($pos.x - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
   $top = (($pos.y - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
@@ -585,7 +630,7 @@ function Render-SneakOutAt([int]$i, [double]$now, $pos, [bool]$flip, [string]$ti
   $img.Visibility = [System.Windows.Visibility]::Visible
   $img.Opacity = 1.0
   $img.Opacity = $opacity
-  $img.ToolTip = $tip
+  Set-PetTooltip $img $tip
   if ($flip) { $img.RenderTransform = $script:FlipX } else { $img.RenderTransform = [System.Windows.Media.Transform]::Identity }
   $left = (($pos.x - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
   $top = (($pos.y - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
@@ -605,21 +650,10 @@ function Get-IdleTripCurrentPos([int]$i, [double]$now) {
   if ($trip.mode -eq 'stay') { return $trip.stayAt }
   $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
   if ($trip.mode -eq 'wander') {
+    $total = [double]$trip.total
+    if ($total -le 0) { return $trip.points[0] }
     $dist = $elapsed / 1000.0 * $script:IdleWalkSpeed
-    if (-not $trip.loop) {
-      if ($dist -lt [double]$trip.total) {
-        return (Get-PointAlong $trip.points ([double]$trip.total) ($dist / [double]$trip.total))
-      }
-      $wps = $script:WanderWaypoints
-      $loopPts = @($wps) + @($wps[0])
-      $trip.points = $loopPts
-      $trip.total = Get-PathTotal $loopPts
-      $trip.startedAt = $now
-      $trip.loop = $true
-      $dist = 0.0
-    }
-    if ([double]$trip.total -le 0) { return $trip.points[0] }
-    return (Get-PointAlong $trip.points ([double]$trip.total) (($dist / [double]$trip.total) % 1.0))
+    return (Get-PointAlong $trip.points $total (($dist / $total) % 1.0))
   }
   $duration = [double]$trip.duration
   $p = if ($duration -gt 0) { [Math]::Min(1.0, $elapsed / $duration) } else { 1.0 }
@@ -629,27 +663,23 @@ function Get-IdleTripCurrentPos([int]$i, [double]$now) {
 function Start-IdleTrip([int]$i, $seat, [double]$now) {
   $personality = Get-IdlePersonality ([string]$seat.id)
   if ($personality -eq 'leave_door') { return $false }
-  $station = $script:Stations[$i]
-  $from = @{ x = [double]$station.seatX; y = [double]$station.seatY }
+  if (-not $script:IdleRoutes.ContainsKey($i)) { return $false }
+  $routes = $script:IdleRoutes[$i]
   if ($personality -eq 'wander') {
-    $points = @($from) + @($script:WanderWaypoints) + @($script:WanderWaypoints[0])
+    $points = ConvertTo-RoutePoints $routes.wander
+    if ($points.Count -lt 2) { return $false }
     $total = Get-PathTotal $points
-    $trip = @{ mode = 'wander'; startedAt = $now; points = $points; total = $total; loop = $false }
+    $trip = @{ mode = 'wander'; startedAt = $now; points = $points; total = $total; loop = $true }
+  } elseif ($personality -eq 'drink_water') {
+    $points = ConvertTo-RoutePoints $routes.drink_water
+    $total = Get-PathTotal $points
+    $trip = @{ mode = 'walk'; startedAt = $now; points = $points; total = $total; duration = [Math]::Max(100.0, ($total / $script:IdleWalkSpeed) * 1000.0); stayAnim = 'drink_water'; stayLabel = '接水中'; stayAt = $points[$points.Count - 1] }
   } else {
-    if ($personality -eq 'drink_water') {
-      $dest = $script:WaterCoolerStand; $stayAnim = 'drink_water'; $label = '接水中'
-    } else {
-      $idx = [int]((Get-StringHashUInt32 ([string]$seat.id + ':nap')) % $script:NapSpots.Count)
-      $dest = $script:NapSpots[$idx]; $stayAnim = 'nap_lounge'; $label = '打盹中'
-    }
-    $destPoint = @{ x = [double]$dest.x; y = [double]$dest.y }
-    $points = @($from, $destPoint)
+    $napRaw = @($routes.nap)
+    $idx = [int]((Get-StringHashUInt32 ([string]$seat.id + ':nap')) % $napRaw.Count)
+    $points = ConvertTo-RoutePoints $napRaw[$idx]
     $total = Get-PathTotal $points
-    $trip = @{
-      mode = 'walk'; startedAt = $now; points = $points; total = $total
-      duration = [Math]::Max(100.0, ($total / $script:IdleWalkSpeed) * 1000.0)
-      stayAnim = $stayAnim; stayLabel = $label; stayAt = $destPoint
-    }
+    $trip = @{ mode = 'walk'; startedAt = $now; points = $points; total = $total; duration = [Math]::Max(100.0, ($total / $script:IdleWalkSpeed) * 1000.0); stayAnim = 'nap_lounge'; stayLabel = '打盹中'; stayAt = $points[$points.Count - 1] }
   }
   $script:IdleTrips[$i] = $trip
   $seat.phase = 'away'
@@ -659,16 +689,26 @@ function Start-IdleTrip([int]$i, $seat, [double]$now) {
 function Start-IdleReturn([int]$i, $seat, [double]$now) {
   $trip = $script:IdleTrips[$i]
   if (-not $trip) { return }
-  $cur = Get-IdleTripCurrentPos $i $now
-  if (-not $cur) { return }
-  $station = $script:Stations[$i]
-  $points = @($cur, @{ x = [double]$station.seatX; y = [double]$station.seatY })
-  $total = Get-PathTotal $points
+  $points = $trip.points
+  $total = [double]$trip.total
+  $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
+  $dist = 0.0
+  if ($trip.mode -eq 'wander') {
+    if ($total -gt 0) { $dist = ($elapsed / 1000.0 * $script:IdleWalkSpeed) % $total }
+  } elseif ($trip.mode -eq 'stay') {
+    $dist = $total
+  } else {
+    $duration = [double]$trip.duration
+    $p = if ($duration -gt 0) { [Math]::Min(1.0, $elapsed / $duration) } else { 1.0 }
+    $dist = $p * $total
+  }
+  $back = Get-RouteBackFromDistance $points $total $dist
+  if (-not $back -or $back.Count -lt 2) { $back = @($points[$points.Count - 1], $points[0]) }
   $trip.mode = 'return'
-  $trip.points = $points
-  $trip.total = $total
+  $trip.points = $back
+  $trip.total = Get-PathTotal $back
   $trip.startedAt = $now
-  $trip.duration = [Math]::Max(150.0, ($total / $script:IdleReturnSpeed) * 1000.0)
+  $trip.duration = [Math]::Max(150.0, ([double]$trip.total / $script:IdleReturnSpeed) * 1000.0)
   $seat.phase = 'return'
 }
 
@@ -681,19 +721,19 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
     Render-IdleWhale $i ([string]$trip.stayAnim) $now $trip.stayAt $false "$($trip.stayLabel) · $title"
     return
   }
+  $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
   if ($trip.mode -eq 'wander') {
-    $pos = Get-IdleTripCurrentPos $i $now
-    $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
+    $total = [double]$trip.total
+    if ($total -le 0) { return }
     $dist = $elapsed / 1000.0 * $script:IdleWalkSpeed
-    $prog = if ([double]$trip.total -gt 0) {
-      if ($trip.loop) { ($dist / [double]$trip.total) % 1.0 } else { [Math]::Min(1.0, $dist / [double]$trip.total) }
-    } else { 0.0 }
-    $flip = Test-MovesLeft $trip.points ([double]$trip.total) $prog
+    $prog = ($dist / $total) % 1.0
+    $pos = Get-PointAlong $trip.points $total $prog
+    $flip = Test-MovesLeft $trip.points $total $prog
     Render-IdleWhale $i 'walk_idle' $now $pos $flip "闲逛中 · $title"
     return
   }
-  $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
-  $p = if ([double]$trip.duration -gt 0) { [Math]::Min(1.0, $elapsed / [double]$trip.duration) } else { 1.0 }
+  $duration = [double]$trip.duration
+  $p = if ($duration -gt 0) { [Math]::Min(1.0, $elapsed / $duration) } else { 1.0 }
   if ($trip.mode -eq 'walk') {
     $pos = Get-PointAlong $trip.points ([double]$trip.total) $p
     $flip = Test-MovesLeft $trip.points ([double]$trip.total) $p
@@ -715,40 +755,11 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
 }
 
 function Update-IdleLeave([int]$i, $seat, [double]$now) {
-  $trip = $script:IdleTrips[$i]
-  if (-not $trip) {
-    $script:Seats[$i] = $null
-    Hide-Seat $i
-    return
-  }
-  if ($trip.mode -ne 'leave') {
-    $cur = Get-IdleTripCurrentPos $i $now
-    if (-not $cur) {
-      $station = $script:Stations[$i]
-      $cur = @{ x = [double]$station.seatX; y = [double]$station.seatY }
-    }
-    $points = @($cur, @{ x = $script:SubEntranceX; y = $script:SubEntranceY })
-    $total = Get-PathTotal $points
-    $trip.mode = 'leave'
-    $trip.points = $points
-    $trip.total = $total
-    $trip.startedAt = $now
-    $trip.duration = [Math]::Max(150.0, ($total / $script:SubExitSpeed) * 1000.0)
-  }
-  $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
-  $p = if ([double]$trip.duration -gt 0) { [Math]::Min(1.0, $elapsed / [double]$trip.duration) } else { 1.0 }
-  if ($p -ge 1.0) {
-    $script:IdleTrips.Remove($i)
-    $script:Seats[$i] = $null
-    Hide-Seat $i
-    return
-  }
-  $item = $script:SessionById[$seat.id]
-  $title = if ($item -and $item.title) { [string]$item.title } else { '未命名会话' }
-  $pos = Get-PointAlong $trip.points ([double]$trip.total) $p
-  $flip = Test-MovesLeft $trip.points ([double]$trip.total) $p
-  $opacity = if ($p -lt 0.8) { 1.0 } else { [Math]::Max(0.0, (1.0 - $p) / 0.2) }
-  Render-SneakOutAt $i $now $pos $flip "下班中 · $title" $opacity
+  # Evicted while out on an idle excursion: recall off-screen instead of
+  # cutting across other desks; release the reserved desk immediately.
+  $script:IdleTrips.Remove($i)
+  $script:Seats[$i] = $null
+  Hide-Seat $i
 }
 
 function Test-WorkingState([string]$st) {
@@ -1102,9 +1113,10 @@ function Render-Travel([int]$i, $pos, [string]$animName, [double]$now, [bool]$fl
     $travelItem = $script:SessionById[$seatNow.id]
     if ($travelItem) {
       $travelTitle = if ($travelItem.title) { [string]$travelItem.title } else { '未命名会话' }
-      $img.ToolTip = if ($animName -eq 'enter_run') { "赶来中 · $travelTitle" } else { "下班中 · $travelTitle" }
-    } else { $img.ToolTip = $null }
-  } else { $img.ToolTip = $null }
+      $travelTip = if ($animName -eq 'enter_run') { "赶来中 · $travelTitle" } else { "下班中 · $travelTitle" }
+      Set-PetTooltip $img $travelTip
+    } else { Set-PetTooltip $img '' }
+  } else { Set-PetTooltip $img '' }
   $left = (($pos.x - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
   $top = (($pos.y - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
   Set-ImagePosition $img $left $top
@@ -1159,9 +1171,9 @@ function Render-Seated([int]$i, [string]$state, [double]$now, $item) {
     $tipStatus = if ($seatPhase -eq 'linger') { '玩一会儿' } else { [string]$script:StatusLabels[$state] }
     if (-not $tipStatus) { $tipStatus = '空闲' }
     $tipTitle = if ($item.title) { [string]$item.title } else { '未命名会话' }
-    $img.ToolTip = "$tipStatus · $tipTitle"
+    Set-PetTooltip $img "$tipStatus · $tipTitle"
   } else {
-    $img.ToolTip = $null
+    Set-PetTooltip $img ''
   }
 
   $station = $script:Stations[$i]
@@ -1419,6 +1431,7 @@ $script:SubBaseY = @()
 $script:SubSlots = @{}
 $script:SubBootstrapTick = $false
 $script:IdleTrips = @{}
+$script:IdleRoutes = @{}
 $script:IdleFrames = @{}
 $script:OverlayImgs = @()
 $script:BubbleImgs = @()
@@ -1485,6 +1498,18 @@ try {
   $canvas.Height = $script:H
   $window.Content = $canvas
 
+  # Bundled OFL pixel font (Fusion Pixel 12px Proportional SC) for all menus,
+  # tooltips and the +N badge. Fall back to the system UI font if unavailable.
+  $script:UiFont = $null
+  try {
+    $fontDir = Join-Path $AssetsDir 'fonts'
+    if (Test-Path -LiteralPath $fontDir) {
+      $fontPath = (Resolve-Path -LiteralPath $fontDir).Path
+      $fontUri = New-Object System.Uri(($fontPath.Replace('\', '/') + '/'))
+      $script:UiFont = New-Object System.Windows.Media.FontFamily($fontUri, './#Fusion Pixel 12px Proportional zh_hans')
+    }
+  } catch { Write-PetLog "pixel font unavailable: $($_.Exception.Message)" }
+
   $script:ThemeChoice = 'auto'
   try {
     if (Test-Path -LiteralPath $script:ThemePrefFile) {
@@ -1520,6 +1545,18 @@ try {
   $hatsSheet = Load-Bitmap $hatsPath
   $subSheet = Load-Bitmap $subPath
   $idleSheet = Load-Bitmap $idlePath
+  # Safe floor-only routes (generated offline from the office background mask)
+  # so idle excursions never cut across desks or other workstations.
+  $script:IdleRoutes = @{}
+  try {
+    $routeFile = Join-Path $AssetsDir 'idle_routes.json'
+    if (Test-Path -LiteralPath $routeFile) {
+      $routeDoc = Get-Content -Raw -LiteralPath $routeFile -Encoding UTF8 | ConvertFrom-Json
+      foreach ($routeProp in $routeDoc.stations.PSObject.Properties) {
+        $script:IdleRoutes[[int]$routeProp.Name] = $routeProp.Value
+      }
+    }
+  } catch { Write-PetLog "idle routes load failed: $($_.Exception.Message)" }
 
   $bgImage = New-Object System.Windows.Controls.Image
   $bgImage.Source = $bgSheet
@@ -1715,8 +1752,12 @@ try {
   $tipText = New-Object System.Windows.Controls.TextBlock
   $tipText.Text = ''
   $tipText.Foreground = [System.Windows.Media.Brushes]::White
-  $tipText.FontFamily = New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI')
-  $tipText.FontSize = 10.5
+  $tipText.FontFamily = if ($script:UiFont) { $script:UiFont } else { New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI') }
+  $tipText.FontSize = 12.0
+  try {
+    [System.Windows.Media.TextOptions]::SetTextFormattingMode($tipText, [System.Windows.Media.TextFormattingMode]::Display)
+    [System.Windows.Media.TextOptions]::SetTextRenderingMode($tipText, [System.Windows.Media.TextRenderingMode]::Aliased)
+  } catch { }
   $tipText.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
   $tipText.TextAlignment = [System.Windows.TextAlignment]::Center
   $tipText.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
@@ -1739,9 +1780,13 @@ try {
   $queueBadgeText = New-Object System.Windows.Controls.TextBlock
   $queueBadgeText.Text = '+1'
   $queueBadgeText.Foreground = [System.Windows.Media.Brushes]::White
-  $queueBadgeText.FontFamily = New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI')
+  $queueBadgeText.FontFamily = if ($script:UiFont) { $script:UiFont } else { New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI') }
   $queueBadgeText.FontWeight = [System.Windows.FontWeights]::Bold
-  $queueBadgeText.FontSize = 11.0
+  $queueBadgeText.FontSize = 12.0
+  try {
+    [System.Windows.Media.TextOptions]::SetTextFormattingMode($queueBadgeText, [System.Windows.Media.TextFormattingMode]::Display)
+    [System.Windows.Media.TextOptions]::SetTextRenderingMode($queueBadgeText, [System.Windows.Media.TextRenderingMode]::Aliased)
+  } catch { }
   $queueBadgeText.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
   $queueBadgeText.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
   $queueBadge.Child = $queueBadgeText
@@ -1754,11 +1799,18 @@ try {
 
   $window.ContextMenu = $null
   $menu = New-Object System.Windows.Controls.ContextMenu
+  if ($script:UiFont) { $menu.FontFamily = $script:UiFont; $menu.FontSize = 13.0 }
+  try {
+    [System.Windows.Media.TextOptions]::SetTextFormattingMode($menu, [System.Windows.Media.TextFormattingMode]::Display)
+    [System.Windows.Media.TextOptions]::SetTextRenderingMode($menu, [System.Windows.Media.TextRenderingMode]::Aliased)
+  } catch { }
   $menuTheme = New-Object System.Windows.Controls.MenuItem
   $menuTheme.Header = '主题'
+  if ($script:UiFont) { $menuTheme.FontFamily = $script:UiFont }
   $script:ThemeMenuEntries = @()
   foreach ($themeChoice in @('auto', 'default', 'christmas', 'lunar_new_year', 'halloween')) {
     $themeItem = New-Object System.Windows.Controls.MenuItem
+    if ($script:UiFont) { $themeItem.FontFamily = $script:UiFont }
     $themeItem.Header = [string]$script:ThemeLabels[$themeChoice]
     $themeItem.IsCheckable = $true
     $themeItem.IsChecked = ($themeChoice -eq $script:ThemeChoice)
@@ -1773,9 +1825,11 @@ try {
   [void]$menu.Items.Add($menuTheme)
   [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
   $menuBack = New-Object System.Windows.Controls.MenuItem
+  if ($script:UiFont) { $menuBack.FontFamily = $script:UiFont }
   $menuBack.Header = '回到右下角'
   $menuBack.Add_Click({ Reset-PetPosition })
   $menuQuit = New-Object System.Windows.Controls.MenuItem
+  if ($script:UiFont) { $menuQuit.FontFamily = $script:UiFont }
   $menuQuit.Header = '退出桌宠'
   $menuQuit.Add_Click({ Close-Pet })
   [void]$menu.Items.Add($menuBack)

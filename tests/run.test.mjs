@@ -322,3 +322,20 @@ test('pet script: UTF-8 BOM preserved and v2.1 sub-whale lifecycle constants exi
   assert.match(text, /% 9/);
   assert.match(text, /exit_run\s+= @\{ row = 3; col_start = 0; frames = 4; fps = 8\.0 \}/);
 });
+
+test('v2.1 aux: pixel font (OFL) and safe idle routes are shipped', () => {
+  const ttf = path.join(ROOT, 'pet/fonts/fusion-pixel-12px-proportional-sc.ttf');
+  assert.ok(fs.existsSync(ttf), 'pixel font missing');
+  const fb = fs.readFileSync(ttf);
+  assert.ok(fb.length > 1_000_000, 'pixel font too small');
+  assert.equal(fb.subarray(0, 4).toString('hex'), '00010000');
+  assert.ok(fs.existsSync(path.join(ROOT, 'pet/fonts/OFL-Fusion-Pixel.txt')));
+  const routes = JSON.parse(fs.readFileSync(path.join(ROOT, 'pet/idle_routes.json'), 'utf8'));
+  assert.deepEqual(Object.keys(routes.stations).sort(), ['0', '1', '2', '3', '4', '5']);
+  for (const st of Object.values(routes.stations)) {
+    assert.ok(st.wander.length > 10);
+    assert.ok(st.drink_water.length >= 2);
+    assert.equal(st.nap.length, 3);
+    for (const n of st.nap) assert.ok(n.length >= 2);
+  }
+});

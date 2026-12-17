@@ -1,6 +1,6 @@
 # 鲸鱼工位 · 桌面宠物
 
-浮在 DSH 窗口之外的像素鲸鱼办公室桌宠（插件代码 v0.1.5，素材：DSH Pixel Whale Office Assets v2.1.0）。它是一个独立的、无边框、置顶、不占任务栏的 Windows 窗口；背景按办公室轮廓镂空，透明处鼠标可直接点到后面的桌面或其它窗口。
+浮在 DSH 窗口之外的像素鲸鱼办公室桌宠（插件代码 v0.1.6，素材：DSH Pixel Whale Office Assets v2.1.0）。它是一个独立的、无边框、置顶、不占任务栏的 Windows 窗口；背景按办公室轮廓镂空，透明处鼠标可直接点到后面的桌面或其它窗口。
 
 ## 架构
 
@@ -21,7 +21,8 @@
 - **子代理小鲸鱼新骨骼** `sub_whale_spritesheet.png`（112×96，4 行 ×4 列，28×24 帧，3.4×，枢轴 (14,18)）：Row 0 `enter_run`（4 帧 10fps，280px/s，新派发从门口 `(455,360)` 小跑进场）、Row 1 `typing`（4 帧 8fps，30° 轴测敲笔记本）、Row 2 cols 0–1 `done`（2 帧 2fps，完工后合上笔记本打盹 1.5 秒）、Row 2 cols 2–3 `waiting_approval`（2 帧 4fps，红 `!`）、Row 3 `exit_run`（4 帧 8fps，180px/s，跑向门口并在后 25% 淡出）。主机只发布 `typing`/`waiting_approval`；桌宠在子代理从发布列表消失后本地走 `done` → `exit_run` 并回收槽位。子代理进场/退场期间门也参与开合；向左移动时水平翻转。首次启动已在运行的子代理直接落位（不补跑进场）。
 - **主鲸鱼闲置性格** `whale_idle_spritesheet.png`（160×120，4 列 ×3 行，40×40 帧，4.2×，枢轴 (20,32)）：Row 0 `walk_idle`（4 帧 6fps，115px/s）、Row 1 `drink_water`（4 帧 4fps）、Row 2 `nap_lounge`（4 帧 3fps）。`personality = SHA1(sessionId + ':personality') % 4` → `wander | drink_water | nap_lounge | leave_door`。20 秒缓冲结束且没有第 7 个活跃会话等待时，按性格开始外出：`wander` 先走 `(520,405)→(665,465)→(820,515)→(965,510)→(785,555)→(600,485)→(520,405)` 循环；`drink_water` 走到饮水机 `(1032,488)` 播接水；`nap_lounge` 按 `SHA1(id + ':nap') % 3` 选 `(965,530)/(575,388)/(850,540)` 打盹；`leave_door` 走原来的 `sneak_out` 路径离场。外出期间原工位 `empty_chair` 显示、席位保留、帽子收起。会话重新活跃时立即沿 `walk_idle` 走回自己的座位（170px/s），到达后恢复在岗动画。第 7 个活跃会话等位时，外出鲸鱼会被优先选为腾位对象，沿 `sneak_out` 走向大门后释放工位。
 - **第 7 活跃会话抢占与排队角标**：`Reconcile-Seats` 接收 `states` 映射。六席全满且有活跃会话等位时，腾位优先级为 **`away`（闲逛/接水/打盹）> `linger`（最久的 20 秒缓冲）> `done`/`failed`（slacking 完工未读）**；`running`/`approval`/`question`/`waiting` 的在岗鲸鱼不会被抢占。空出席位要等旧鲸鱼离场结束后才交给下一位。六席全部处于在岗状态且还有 working 会话等位时，在推拉门旁显示琥珀色圆角 **`+N`** 角标（`QueueBadge`，不参与鼠标命中）；等待者含 done/failed 时不计入 `+N`。
-- `lib/assets/` 同步到 v2.1.0 的 12 张 PNG（新增 `whale_idle_spritesheet`，`sub_whale_spritesheet` 新哈希 `a18b709cc047`）。测试扩充至 **44 个**：`tests/run.test.mjs` 29 个 + `tests/pet-tests.ps1` 15 个（新增 4 种闲置性格哈希、抢占优先级、`+N` 角标渲染、子代理 `done → exit_run` 时序等）。
+- **v0.1.6 路线与字体**：外出/接水/打盹的全程路线改由 `pet/idle_routes.json` 提供（离线 A* 在 `office_bg_cutout.png` 的纯地板区域求解，2px 净空，避开桌/显示器/花盆；绕开 v2.1 配置里落在桌面上的 W0/W1/W4/W5 点）。闲逛是从自己座位出发绕安全环线一圈的闭合折线（约 1700–1800 点、长度约 2060 原生像素）；接水/三处打盹各有一条约 100–900 长度的多段折线。返程由 `Get-RouteBackFromDistance` 截取已走路线的反向部分，保证不切桌；外出被第 7 会话抢占时直接收回并释放座位（不再硬走穿桌直线）。UI 字体随包附带 `pet/fonts/fusion-pixel-12px-proportional-sc.ttf`（由 Fontsource 的 Fusion Pixel 12px Proportional SC WOFF 转回 TTF，5.9MB，OFL-1.1 许可文本同目录）：右键菜单及各子菜单、`Set-PetTooltip` 生成的悬停提示、底部提示条与 `+N` 角标都使用该字体并设为 `Display + Aliased`；字体不可用时回退 Microsoft YaHei UI。
+- `lib/assets/` 同步到 v2.1.0 的 12 张 PNG（新增 `whale_idle_spritesheet`，`sub_whale_spritesheet` 新哈希 `a18b709cc047`）。测试扩充至 **45 个**：`tests/run.test.mjs` 30 个 + `tests/pet-tests.ps1` 15 个（新增 4 种闲置性格哈希、抢占优先级、`+N` 角标渲染、子代理 `done → exit_run` 时序、像素字体/许可与安全路线文件等）。
 
 ## v2.0.0 新增：节日主题、帽子与小跟班
 
@@ -87,6 +88,6 @@ v1.3.0 鲸鱼表为 240×240（6 列 × 6 行，40×40 帧），`native_render_s
 - 实时会话状态由 DSH 的 Web 渲染进程发布；如果 DSH 把窗口完全关闭到不再渲染页面，桌宠会保留最后一次状态（窗口仍在桌面）；重新打开 DSH 页面后自动恢复同步。Host 进程退出时桌宠随之退出。
 - 状态文件与桥接日志位于系统临时目录（`dsh-whale-pet-*.json`、`dsh-whale-pet-host.log`）；桌宠日志同一个 host 文件。临时文件随插件卸载/退出清理。
 - 门动画只在有鲸鱼 `in`/`out` 时播放；`door_anim.png` 的 Frame 0 是透明的，关闭状态实际显示的是 `office_bg.png` 里原本画着的玻璃门。
-- 节日主题自动切换只在启动时解析一次日期；手动主题选择跨启动保留。子代理小鲸鱼只显示运行中或等待审批的子代理；子代理完工后 900ms 内跑向门口并淡出，空闲/被丢弃的也收起；父会话不在前排 6 席之一时，其子代理也不单独显示。测试：`tests/run.test.mjs`（29 例）与 `tests/pet-tests.ps1`（15 例，含逐像素 alpha 检查、7 个活跃会话的抢占规则、4 种闲置性格、`+N` 角标与固定时钟的 WPF 渲染回归），共 44 例。
+- 节日主题自动切换只在启动时解析一次日期；手动主题选择跨启动保留。子代理小鲸鱼只显示运行中或等待审批的子代理；子代理完工后 900ms 内跑向门口并淡出，空闲/被丢弃的也收起；父会话不在前排 6 席之一时，其子代理也不单独显示。测试：`tests/run.test.mjs`（30 例）与 `tests/pet-tests.ps1`（15 例，含逐像素 alpha 检查、7 个活跃会话的抢占规则、4 种闲置性格、`+N` 角标与固定时钟的 WPF 渲染回归），共 45 例。
 - 仅支持 Windows（WPF + PowerShell 5.1）；系统开启减少动效时桌宠目前不额外降级动画（WPF 帧动画仍运行）。
 - `pet/desktop-pet.ps1` 必须以 UTF-8 BOM 保存，供 Windows PowerShell 5.1 正确解析中文。

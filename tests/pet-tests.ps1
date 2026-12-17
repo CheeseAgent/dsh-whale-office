@@ -225,6 +225,30 @@ Test-Case 'v2.1 idle personalities cover 4 types and idle animations/POIs are co
   Assert-True ((Get-ScriptLiteral 'NapSpots').Count -ge 3) 'nap spots'
   $wc = Get-ScriptLiteral 'WaterCoolerStand'
   Assert-Eq "$($wc.x),$($wc.y)" '1032,488' 'water cooler stand'
+  $routesFile = Join-Path $petDir 'idle_routes.json'
+  Assert-True (Test-Path -LiteralPath $routesFile) 'idle_routes.json missing'
+  $routesDoc = Get-Content -Raw -LiteralPath $routesFile -Encoding UTF8 | ConvertFrom-Json
+  $props = @($routesDoc.stations.PSObject.Properties)
+  Assert-Eq $props.Count 6 'routes for all six seats'
+  foreach ($pr in $props) {
+    $st = $pr.Value
+    Assert-True (@($st.wander).Count -gt 10) "station $($pr.Name) wander route too short"
+    Assert-True (@($st.drink_water).Count -ge 2) "station $($pr.Name) drink route missing"
+    Assert-Eq (@($st.nap).Count) 3 "station $($pr.Name) needs three nap routes"
+    Assert-Eq (@($st.nap | Where-Object { @($_).Count -ge 2 }).Count) 3 "station $($pr.Name) empty nap route"
+  }
+  $fontFile = Join-Path $petDir 'fonts\fusion-pixel-12px-proportional-sc.ttf'
+  Assert-True (Test-Path -LiteralPath $fontFile) 'bundled pixel font missing'
+  $fontBytes = [System.IO.File]::ReadAllBytes($fontFile)
+  Assert-True ($fontBytes.Length -gt 1000000) 'pixel font unexpectedly small'
+  Assert-True ($fontBytes[0] -eq 0 -and $fontBytes[1] -eq 1 -and $fontBytes[2] -eq 0 -and $fontBytes[3] -eq 0) 'pixel font is not a TrueType font'
+  Assert-True (Test-Path -LiteralPath (Join-Path $petDir 'fonts\OFL-Fusion-Pixel.txt')) 'OFL font license missing'
+  $petText = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
+  Assert-True ($petText -match 'Fusion Pixel 12px Proportional zh_hans') 'pixel font family not referenced'
+  Assert-True ($petText -match 'function Set-PetTooltip') 'pixel-font tooltip helper missing'
+  Assert-True ($petText -match '\$menu\.FontFamily = \$script:UiFont') 'context menu pixel font not applied'
+  Assert-True ($petText -match 'function Get-RouteBackFromDistance') 'safe return-route helper missing'
+  Assert-True ($petText -match 'IdleRoutes\.ContainsKey\(\$i\)') 'idle routes not used by trips'
 }
 
 Test-Case 'v2.1 eviction priority: away > cooldown linger > slacking; running seats are never evicted' {
