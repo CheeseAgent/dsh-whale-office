@@ -1,4 +1,4 @@
 # dsh-whale-office bundle patch: starts the desktop pet bridge and WPF pet.
 - insert:
     - id: whale-office
-      name: '@local/dsh-whale-office'
+      name: 'dsh-whale-office'
