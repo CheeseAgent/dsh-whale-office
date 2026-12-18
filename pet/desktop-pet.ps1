@@ -178,22 +178,88 @@ $script:IdlePersonas = @{
 $script:IdleChatLineMs = 1700.0
 $script:IdleChatScripts = @(
   ,@(
-    @{ who = 'visitor'; text = '你在干嘛呢？' },
-    @{ who = 'target'; text = '忙着呢，别吵' },
-    @{ who = 'visitor'; text = '等会吃啥？' },
-    @{ who = 'target'; text = '等忙完再说' }
+    @{ who = 'visitor'; text = '你在干嘛呢？'; emote = 'ellipsis' },
+    @{ who = 'target'; text = '忙着呢，别吵'; emote = 'angry_vein' },
+    @{ who = 'visitor'; text = '等会吃啥？'; emote = 'question' },
+    @{ who = 'target'; text = '等忙完再说'; emote = 'sweat_drop' }
   )
   ,@(
-    @{ who = 'visitor'; text = '摸鱼呢？' },
-    @{ who = 'target'; text = '活还没干完' },
-    @{ who = 'visitor'; text = '中午吃啥？' },
-    @{ who = 'target'; text = '你先想' }
+    @{ who = 'visitor'; text = '摸鱼呢？'; emote = 'ellipsis' },
+    @{ who = 'target'; text = '活还没干完'; emote = 'sweat_drop' },
+    @{ who = 'visitor'; text = '中午吃啥？'; emote = 'question' },
+    @{ who = 'target'; text = '你先想'; emote = 'ellipsis' }
   )
   ,@(
-    @{ who = 'visitor'; text = '忙不忙呀？' },
-    @{ who = 'target'; text = '忙，赶进度' },
-    @{ who = 'visitor'; text = '等会喝奶茶吗？' },
-    @{ who = 'target'; text = '再说吧' }
+    @{ who = 'visitor'; text = '忙不忙呀？'; emote = 'ellipsis' },
+    @{ who = 'target'; text = '忙，赶进度'; emote = 'sweat_drop' },
+    @{ who = 'visitor'; text = '等会喝奶茶吗？'; emote = 'question' },
+    @{ who = 'target'; text = '再说吧'; emote = 'heart' }
+  )
+  ,@(
+    @{ who = 'visitor'; text = '咖啡续杯？'; emote = 'question' },
+    @{ who = 'target'; text = '已第三杯'; emote = 'sweat_drop' },
+    @{ who = 'visitor'; text = '不困吗？'; emote = 'question' },
+    @{ who = 'target'; text = '腿在抖'; emote = 'exclaim' },
+    @{ who = 'visitor'; text = '悠着点'; emote = 'heart' },
+    @{ who = 'target'; text = '就快好了'; emote = 'sparkle' }
+  )
+  ,@(
+    @{ who = 'visitor'; text = '周末去哪？'; emote = 'question' },
+    @{ who = 'target'; text = '想去看海'; emote = 'sparkle' },
+    @{ who = 'visitor'; text = '带我一个！'; emote = 'exclaim' },
+    @{ who = 'target'; text = '那就一起'; emote = 'heart' }
+  )
+  ,@(
+    @{ who = 'visitor'; text = '那个 bug？'; emote = 'question' },
+    @{ who = 'target'; text = '复现了'; emote = 'sweat_drop' },
+    @{ who = 'visitor'; text = '找到原因没？'; emote = 'question' },
+    @{ who = 'target'; text = '差一行'; emote = 'ellipsis' },
+    @{ who = 'visitor'; text = '马上就好'; emote = 'sparkle' },
+    @{ who = 'target'; text = '嗯嗯快了'; emote = 'heart' }
+  )
+  ,@(
+    @{ who = 'visitor'; text = '看下这报错？'; emote = 'question' },
+    @{ who = 'target'; text = '等我跑完'; emote = 'ellipsis' },
+    @{ who = 'visitor'; text = '很急吗？'; emote = 'question' },
+    @{ who = 'target'; text = '先排队哈'; emote = 'sweat_drop' }
+  )
+  ,@(
+    @{ who = 'visitor'; text = '空调好冷'; emote = 'sweat_drop' },
+    @{ who = 'target'; text = '披件外套'; emote = 'heart' },
+    @{ who = 'visitor'; text = '你有多的吗？'; emote = 'question' },
+    @{ who = 'target'; text = '我借你'; emote = 'heart' }
+  )
+  ,@(
+    @{ who = 'visitor'; text = '新同桌是谁呀？'; emote = 'question' },
+    @{ who = 'target'; text = '刚来的小鲸'; emote = 'heart' },
+    @{ who = 'visitor'; text = '会喷水吗？'; emote = 'question' },
+    @{ who = 'target'; text = '还会吐泡'; emote = 'sparkle' }
+  )
+  ,@(
+    @{ who = 'visitor'; text = '午饭吃啥？'; emote = 'question' },
+    @{ who = 'target'; text = '不想排队'; emote = 'ellipsis' },
+    @{ who = 'visitor'; text = '点外卖？'; emote = 'question' },
+    @{ who = 'target'; text = '配送好慢'; emote = 'sweat_drop' },
+    @{ who = 'visitor'; text = '要不便利店'; emote = 'ellipsis' },
+    @{ who = 'target'; text = '饭团也行'; emote = 'heart' }
+  )
+  ,@(
+    @{ who = 'visitor'; text = '下班一起走？'; emote = 'question' },
+    @{ who = 'target'; text = '得加会儿班'; emote = 'sweat_drop' },
+    @{ who = 'visitor'; text = '又加班呀'; emote = 'ellipsis' },
+    @{ who = 'target'; text = '快了快了'; emote = 'heart' }
+  )
+  ,@(
+    @{ who = 'visitor'; text = '分享个好消息！'; emote = 'exclaim' },
+    @{ who = 'target'; text = '啥好消息？'; emote = 'question' },
+    @{ who = 'visitor'; text = '需求全过了！'; emote = 'exclaim' },
+    @{ who = 'target'; text = '太棒了！'; emote = 'heart' }
+  )
+  ,@(
+    @{ who = 'visitor'; text = '记得喝水呀'; emote = 'water_drop' },
+    @{ who = 'target'; text = '这就去接'; emote = 'sparkle' },
+    @{ who = 'visitor'; text = '一起？'; emote = 'question' },
+    @{ who = 'target'; text = '走，摸鱼去'; emote = 'heart' }
   )
 )
 # v0.2.0: stand right in front of the water cooler, connected by a hand-checked
@@ -1076,8 +1142,9 @@ function Enter-IdleStay($trip, [string]$activity, [double]$now) {
     $trip.stayLabel = '闲聊中'
     $trip.stayAt = $trip.points[$trip.points.Count - 1]
     $chatScript = @($script:IdleChatScripts[([int]$trip.chatScriptIndex % $script:IdleChatScripts.Count)])
-    $trip.chatLineCount = $chatScript.Count
-    $trip.chatStartAt = $now
+  $trip.chatLineCount = $chatScript.Count
+  $trip.lastChatScript = [int]$trip.chatScriptIndex
+  $trip.chatStartAt = $now
     $trip.chatLineIdx = -1
     $trip.stayUntil = $now + [double]$trip.chatLineCount * [double]$script:IdleChatLineMs
     Write-PetLog "idle chat start visitor=$($trip.sessionId) targetSeat=$($trip.chatTargetSeat) script=$($trip.chatScriptIndex) nowMs=$([int]$now)"
@@ -1147,7 +1214,12 @@ function Start-IdleNextDecision($trip, [double]$now) {
       $scriptRoll = Get-IdleRoll ([string]$trip.sessionId) ([int]$trip.serial) ([int]$trip.step) 'chat_script'
       $trip.step = [int]$trip.step + 1
       $trip.chatTargetSeat = $targetSeatIdx
-      $trip.chatScriptIndex = [int]([Math]::Floor($scriptRoll * $script:IdleChatScripts.Count)) % $script:IdleChatScripts.Count
+    $chosenScript = [int]([Math]::Floor($scriptRoll * $script:IdleChatScripts.Count)) % $script:IdleChatScripts.Count
+    if ($script:IdleChatScripts.Count -gt 1 -and $trip.ContainsKey('lastChatScript') -and [int]$trip.lastChatScript -eq $chosenScript) {
+      # Prefer a different dialogue group next time this whale stops to chat.
+      $chosenScript = ($chosenScript + 1) % $script:IdleChatScripts.Count
+    }
+    $trip.chatScriptIndex = $chosenScript
       $destKey = "visit$targetSeatIdx"
     } else {
       $activity = 'wander'
@@ -1204,7 +1276,7 @@ function Start-IdleTrip([int]$i, $seat, [double]$now) {
   $thirstStart = 0.22 + (Get-IdleRoll $sid $serial 0 'thirst') * 0.36
   $trip = @{
     sessionId = $sid; personality = $personality; serial = $serial; step = 0
-    seatIndex = $i; chatTargetSeat = -1; chatScriptIndex = 0; chatLineCount = 0; chatStartAt = 0.0
+    seatIndex = $i; chatTargetSeat = -1; chatScriptIndex = 0; chatLineCount = 0; chatStartAt = 0.0; lastChatScript = -1
     energy = $energyStart; thirst = $thirstStart; needsAt = $now; stayStartAt = 0.0
     tripStartAt = $now; startedAt = $now; budgetMs = $budget
     node = ("s$i"); destNode = ''; activity = ''; lastActivity = ''
@@ -1301,13 +1373,7 @@ function Update-IdleChatBubble([int]$i, $trip, [double]$now) {
   # beside the current speaker: question / ellipsis / angry vein / sweat drop / heart.
   if ($script:ChatEmoteImgs -and $script:ChatEmoteImgs.Count -gt $i -and $script:ChatEmoteImgs[$i] -and $script:EffectExtraFrames) {
     $chatEmote = $script:ChatEmoteImgs[$i]
-    $emoteMaps = @(
-      @('ellipsis', 'angry_vein', 'question', 'sweat_drop'),
-      @('ellipsis', 'sweat_drop', 'question', 'ellipsis'),
-      @('ellipsis', 'sweat_drop', 'question', 'heart')
-    )
-    $mapIdx = [int]$trip.chatScriptIndex % $emoteMaps.Count
-    $emoteName = [string]$emoteMaps[$mapIdx][$lineIdx]
+    $emoteName = if ($line.ContainsKey('emote')) { [string]$line.emote } else { 'ellipsis' }
     if ($script:EffectExtraFrames.ContainsKey($emoteName)) {
       $chatEmote.Source = $script:EffectExtraFrames[$emoteName]
       $chatEmote.Visibility = [System.Windows.Visibility]::Visible

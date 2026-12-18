@@ -518,6 +518,37 @@ Test-Case 'v0.4.1: hats follow off-duty whales, and idle departures open the sli
   Assert-True (-not $idleTripRender.Contains('($p -lt 0.8)')) 'old mid-office vanishing fade should be gone'
 }
 
+Test-Case 'v0.4.3: 13 varied coworker dialogue groups with 4/6-line turns, per-line emote stickers and non-repeating choice' {
+  $text = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
+  $scripts = Get-ScriptLiteral 'IdleChatScripts'
+  Assert-True ($scripts.Count -ge 13) "expected at least 13 chat dialogue groups, got $($scripts.Count)"
+  $allowedEmotes = @('ellipsis', 'angry_vein', 'question', 'sweat_drop', 'heart', 'sparkle', 'exclaim', 'water_drop')
+  $seenKeys = @{}
+  $sixLine = 0
+  foreach ($sc in $scripts) {
+    Assert-True (@(4, 6) -contains $sc.Count) "each dialogue should have 4 or 6 turns, got $($sc.Count)"
+    if ($sc.Count -eq 6) { $sixLine++ }
+    for ($li = 0; $li -lt $sc.Count; $li++) {
+      $line = $sc[$li]
+      $expectedWho = if (($li % 2) -eq 0) { 'visitor' } else { 'target' }
+      Assert-Eq ([string]$line.who) $expectedWho "turn $li speaker in dialogue"
+      Assert-True ([string]$line.text -and ([string]$line.text).Length -le 8) "bubble text must fit 96px: $($line.text)"
+      Assert-True ($line.ContainsKey('emote')) "dialogue line missing emote: $($line.text)"
+      Assert-True ($allowedEmotes -contains [string]$line.emote) "unknown emote $($line.emote) on $($line.text)"
+    }
+    $key = (@($sc | ForEach-Object { [string]$_.who + ':' + [string]$_.text }) -join '|')
+    Assert-True (-not $seenKeys.ContainsKey($key)) "duplicate dialogue group: $key"
+    $seenKeys[$key] = $true
+  }
+  Assert-True ($sixLine -ge 3) 'several dialogues should be 6-line mini-conversations'
+  Assert-True ($text.Contains("`$line.ContainsKey('emote')")) 'chat stickers should use each line''s own emote'
+  Assert-True ($text.Contains('lastChatScript')) 'keep track of the last dialogue group to avoid immediate repeats'
+  Assert-True ($text.Contains('$chosenScript = ($chosenScript + 1) % $script:IdleChatScripts.Count')) 'next dialogue should advance when the hash would repeat the last group'
+  foreach ($sample in @('咖啡续杯？', '已第三杯', '想去看海', '那个 bug？', '差一行', '新同桌是谁呀？', '饭团也行', '记得喝水呀')) {
+    Assert-True ($text.Contains($sample)) "new dialogue line missing: $sample"
+  }
+}
+
 # ---------------------------------------------------------------------------
 # End-to-end pet renders (fixed test clock, temporary state files)
 # ---------------------------------------------------------------------------
