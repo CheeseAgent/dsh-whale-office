@@ -300,6 +300,34 @@ Test-Case 'v2.1 eviction priority: away > cooldown linger > slacking; running se
   Assert-Eq (@($re4 | Where-Object { $_ -and $_.id -eq 'new7' }).Count) 0 'seventh waits when all six are running'
 }
 
+Test-Case 'v0.1.7: single-star theme menu, tray reopen entry, shortest-floor idle return shortcuts' {
+  $text = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
+  Assert-True ($text -match '\$entry\.item\.Header = \$mark \+ \[string\]\$entry\.label') 'theme menu should use a single header marker'
+  Assert-True ($text -notmatch 'IsCheckable\s*=\s*\$true') 'check-box column should be gone (it rendered every row checked)'
+  Assert-True ($text -match '收起桌宠（托盘）') 'menu should tuck the pet to tray'
+  Assert-True ($text -match 'NotifyIcon') 'NotifyIcon tray setup missing'
+  Assert-True ($text -match 'function Hide-PetToTray' -and $text -match 'function Show-PetFromTray') 'tray show/hide functions missing'
+  Assert-True ($text -match 'function Remove-TrayIcon') 'tray cleanup missing'
+  Assert-True (Test-Path -LiteralPath (Join-Path $petDir 'whale-tray.ico')) 'tray icon asset missing'
+  Assert-True ($text -match 'returnSamples') 'idle return samples not wired'
+  Assert-True ($text -match 'function Get-RouteForwardSegment') 'along-route partial segment helper missing'
+  $routesPath = Join-Path $petDir 'idle_routes.json'
+  $doc = Get-Content -Raw -LiteralPath $routesPath -Encoding UTF8 | ConvertFrom-Json
+  foreach ($pr in $doc.stations.PSObject.Properties) {
+    $st = $pr.Value
+    Assert-True (@($st.wanderReturn).Count -gt 10) "station $($pr.Name) wander shortcuts missing"
+    Assert-True (@($st.drinkReturn).Count -ge 2) "station $($pr.Name) drink shortcuts missing"
+    Assert-Eq (@($st.napReturn).Count) 3 "station $($pr.Name) nap shortcut lists"
+    foreach ($smp in @($st.wanderReturn)) {
+      $path = @($smp.path)
+      Assert-True ($path.Count -ge 2) 'shortcut path too short'
+      $end = $path[$path.Count - 1]
+      $seat = @($st.seat)
+      Assert-True ([Math]::Abs([double]$end[0] - [double]$seat[0]) -le 2 -and [Math]::Abs([double]$end[1] - [double]$seat[1]) -le 2) 'shortcut does not end at own seat'
+    }
+  }
+}
+
 # ---------------------------------------------------------------------------
 # End-to-end pet renders (fixed test clock, temporary state files)
 # ---------------------------------------------------------------------------
