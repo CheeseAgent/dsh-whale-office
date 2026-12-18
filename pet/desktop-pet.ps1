@@ -1918,19 +1918,22 @@ try {
   $menuTheme.Header = '主题'
   if ($script:UiFont) { $menuTheme.FontFamily = $script:UiFont }
   $script:ThemeMenuEntries = @()
-  foreach ($themeChoice in @('auto', 'default', 'christmas', 'lunar_new_year', 'halloween')) {
+  # NOTE: never name this loop variable $themeChoice: PowerShell variable names
+  # are case-insensitive, so it would alias $script:ThemeChoice and make every
+  # row compare equal to the active theme (all checked / all starred).
+  foreach ($choiceKey in @('auto', 'default', 'christmas', 'lunar_new_year', 'halloween')) {
     $themeItem = New-Object System.Windows.Controls.MenuItem
     if ($script:UiFont) { $themeItem.FontFamily = $script:UiFont }
-    $themeLabel = [string]$script:ThemeLabels[$themeChoice]
-    $themeMark = if ($themeChoice -eq $script:ThemeChoice) { '* ' } else { '  ' }
+    $themeLabel = [string]$script:ThemeLabels[$choiceKey]
+    $themeMark = if ($choiceKey -eq $script:ThemeChoice) { '* ' } else { '  ' }
     $themeItem.Header = $themeMark + $themeLabel
-    $themeItem.Tag = $themeChoice
+    $themeItem.Tag = $choiceKey
     $themeItem.Add_Click({
       param($sender, $evt)
       Set-PetThemeChoice ([string]$sender.Tag)
     })
     [void]$menuTheme.Items.Add($themeItem)
-    $script:ThemeMenuEntries += @{ item = $themeItem; choice = $themeChoice; label = $themeLabel }
+    $script:ThemeMenuEntries += @{ item = $themeItem; choice = $choiceKey; label = $themeLabel }
   }
   [void]$menu.Items.Add($menuTheme)
   [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))

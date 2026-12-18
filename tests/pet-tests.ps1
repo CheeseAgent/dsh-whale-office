@@ -304,6 +304,8 @@ Test-Case 'v0.1.7: single-star theme menu, tray reopen entry, shortest-floor idl
   $text = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
   Assert-True ($text -match '\$entry\.item\.Header = \$mark \+ \[string\]\$entry\.label') 'theme menu should use a single header marker'
   Assert-True ($text -notmatch 'IsCheckable\s*=\s*\$true') 'check-box column should be gone (it rendered every row checked)'
+  Assert-True ($text -notmatch 'foreach \(\$themeChoice\b') 'loop variable must not alias case-insensitive $script:ThemeChoice'
+  Assert-True ($text -match 'foreach \(\$choiceKey in') 'theme menu should iterate a non-aliasing key name'
   Assert-True ($text -match '收起桌宠（托盘）') 'menu should tuck the pet to tray'
   Assert-True ($text -match 'NotifyIcon') 'NotifyIcon tray setup missing'
   Assert-True ($text -match 'function Hide-PetToTray' -and $text -match 'function Show-PetFromTray') 'tray show/hide functions missing'
