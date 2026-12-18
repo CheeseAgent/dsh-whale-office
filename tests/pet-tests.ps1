@@ -401,11 +401,12 @@ Test-Case 'v0.3.0 liveliness: energy/thirst drive choices, grounded shadows, nap
   $text = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
   foreach ($needle in @('function Set-IdleShadow', 'function Set-SubShadow', 'function Update-IdleEmote', 'function Hide-IdleEmote',
       'function Test-IdleChatTargetSpeaking', 'function Update-IdleNeeds', 'function Complete-IdleActivity',
-      'chat_respond = @{ anim = ''cooldown_play''', 'z z', '咕噜咕噜', 'Update-IdleNeeds $trip $now',
+      'chat_respond = @{ anim = ''cooldown_play''', '咕噜咕噜', 'Update-IdleNeeds $trip $now',
       'Complete-IdleActivity $trip', 'state = ''chat_respond''', '$script:WhaleShadows', '$script:SubShadows', '$script:IdleEmotes',
       '$busyTargets.ContainsKey($seatIdx)', '$stackCount * 118.0')) {
     Assert-True ($text.Contains($needle)) "liveliness piece missing: $needle"
   }
+  Assert-True ($text -notmatch "Update-IdleEmote \$i \$trip \$now 'z z'") 'nap_lounge sprites already include zZ; do not overlay extra z z text'
   Invoke-Expression ((Get-FunctionText 'Get-StringHashUInt32') + "`n" + (Get-FunctionText 'Get-IdleRoll') + "`n" + (Get-FunctionText 'Select-IdleActivity') + "`n" + (Get-FunctionText 'Update-IdleNeeds') + "`n" + (Get-FunctionText 'Complete-IdleActivity'))
   $script:IdlePersonas = Get-ScriptLiteral 'IdlePersonas'
   function Get-ActivityCounts([string]$personality, [double]$energy, [double]$thirst) {

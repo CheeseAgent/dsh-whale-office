@@ -1291,7 +1291,6 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
           Render-IdleWhale $i 'walk_idle' $now $trip.stayAt $false "刚睡醒 · $title"
           return
         }
-        Update-IdleEmote $i $trip $now 'z z' $true
         Render-IdleWhale $i ([string]$trip.stayAnim) $now $trip.stayAt $false "$($trip.stayLabel) · $title"
         return
       }
@@ -2472,7 +2471,8 @@ try {
   $script:QueueBadgeText = $queueBadgeText
 
   # Soft grounding shadows for walking/standing/traveling whales and tiny
-  # floating pixel-font emotes (z z for naps, 咕噜咕噜 for water).
+  # floating pixel-font emotes (咕噜咕噜 for water; nap zZ is already drawn in
+  # the nap_lounge sprite frames, so no extra text is overlaid for sleep).
   $script:WhaleShadows = @()
   $script:IdleEmotes = @()
   for ($fxIdx = 0; $fxIdx -lt 6; $fxIdx++) {
