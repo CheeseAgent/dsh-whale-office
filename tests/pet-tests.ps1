@@ -397,6 +397,49 @@ Test-Case 'v0.3.0: personality-weighted chained idle loops, finite patience and 
   }
 }
 
+Test-Case 'v0.3.0 liveliness: energy/thirst drive choices, grounded shadows, nap/drink emotes and chat reply pose' {
+  $text = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
+  foreach ($needle in @('function Set-IdleShadow', 'function Set-SubShadow', 'function Update-IdleEmote', 'function Hide-IdleEmote',
+      'function Test-IdleChatTargetSpeaking', 'function Update-IdleNeeds', 'function Complete-IdleActivity',
+      'chat_respond = @{ anim = ''cooldown_play''', 'z z', '咕噜咕噜', 'Update-IdleNeeds $trip $now',
+      'Complete-IdleActivity $trip', 'state = ''chat_respond''', '$script:WhaleShadows', '$script:SubShadows', '$script:IdleEmotes',
+      '$busyTargets.ContainsKey($seatIdx)', '$stackCount * 118.0')) {
+    Assert-True ($text.Contains($needle)) "liveliness piece missing: $needle"
+  }
+  Invoke-Expression ((Get-FunctionText 'Get-StringHashUInt32') + "`n" + (Get-FunctionText 'Get-IdleRoll') + "`n" + (Get-FunctionText 'Select-IdleActivity') + "`n" + (Get-FunctionText 'Update-IdleNeeds') + "`n" + (Get-FunctionText 'Complete-IdleActivity'))
+  $script:IdlePersonas = Get-ScriptLiteral 'IdlePersonas'
+  function Get-ActivityCounts([string]$personality, [double]$energy, [double]$thirst) {
+    $counts = @{ wander = 0; drink_water = 0; nap_lounge = 0; chat = 0 }
+    for ($serial = 1; $serial -le 90; $serial++) {
+      $trip = @{ sessionId = ('session-needs-' + $personality); personality = $personality; serial = $serial; step = 0; lastActivity = ''; energy = $energy; thirst = $thirst }
+      $act = Select-IdleActivity $trip
+      $counts[$act] = [int]$counts[$act] + 1
+    }
+    return $counts
+  }
+  $thirsty = Get-ActivityCounts 'explorer' 0.70 0.95
+  $hydrated = Get-ActivityCounts 'explorer' 0.70 0.05
+  Assert-True ($thirsty.drink_water -gt $hydrated.drink_water) "thirst should increase drinking ($($thirsty.drink_water) vs $($hydrated.drink_water))"
+  $tired = Get-ActivityCounts 'sleeper' 0.05 0.40
+  $rested = Get-ActivityCounts 'sleeper' 0.95 0.40
+  Assert-True ($tired.nap_lounge -gt $rested.nap_lounge) "low energy should increase napping ($($tired.nap_lounge) vs $($rested.nap_lounge))"
+  $lively = Get-ActivityCounts 'explorer' 0.95 0.25
+  $flat = Get-ActivityCounts 'explorer' 0.10 0.95
+  Assert-True ($lively.wander -gt $flat.wander) "high energy should increase wandering ($($lively.wander) vs $($flat.wander))"
+
+  # Deterministic need drift and recovery hooks.
+  $tripNeeds = @{ energy = 0.70; thirst = 0.40; needsAt = 1000.0 }
+  Update-IdleNeeds $tripNeeds 11000.0
+  Assert-True ([Math]::Abs([double]$tripNeeds.energy - 0.635) -lt 0.002) "energy should fall while walking ($($tripNeeds.energy))"
+  Assert-True ([Math]::Abs([double]$tripNeeds.thirst - 0.475) -lt 0.002) "thirst should rise while walking ($($tripNeeds.thirst))"
+  $tripNeeds.activity = 'drink_water'; $thirstBefore = [double]$tripNeeds.thirst; Complete-IdleActivity $tripNeeds
+  Assert-True ([double]$tripNeeds.thirst -lt $thirstBefore * 0.3 -and [double]$tripNeeds.thirst -ge 0.05) 'drinking should quench thirst'
+  $tripNeeds.energy = 0.20; $tripNeeds.activity = 'nap_lounge'; Complete-IdleActivity $tripNeeds
+  Assert-True ([double]$tripNeeds.energy -ge 0.78 -and [double]$tripNeeds.energy -le 1.0) "napping should restore energy ($($tripNeeds.energy))"
+  $tripNeeds.activity = 'chat'; $energyBeforeChat = [double]$tripNeeds.energy; Complete-IdleActivity $tripNeeds
+  Assert-True ([double]$tripNeeds.energy -lt $energyBeforeChat) 'chatting should cost a tiny bit of energy'
+}
+
 # ---------------------------------------------------------------------------
 # End-to-end pet renders (fixed test clock, temporary state files)
 # ---------------------------------------------------------------------------

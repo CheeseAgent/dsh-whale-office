@@ -218,6 +218,7 @@ $script:StateVisuals = @{
   done     = @{ anim = 'slacking'; bubble = 'slack_bubble'; overlay = 'slacking_snake' }
   failed   = @{ anim = 'waiting_approval'; bubble = 'alert_bubble'; dot = 'unread_dot'; overlay = 'waiting_amber' }
   idle     = @{ anim = 'cooldown_play'; bubble = 'music_note' }
+  chat_respond = @{ anim = 'cooldown_play'; bubble = $null; overlay = $null }
 }
 
 $script:EffectOffsets = @{
@@ -235,6 +236,7 @@ $script:StatusLabels = @{
   done     = '完工待看'
   failed   = '出错待看'
   idle     = '空闲'
+  chat_respond = '回话中'
 }
 
 function New-Point([double]$x, [double]$y) { return @{ x = $x; y = $y } }
@@ -719,6 +721,69 @@ function Set-PetTooltip($img, [string]$text) {
   $img.ToolTip = $tipObj
 }
 
+function Set-IdleShadow([int]$i, $pos, [double]$width, [double]$height, [double]$opacity) {
+  try {
+    if (-not $script:WhaleShadows -or $script:WhaleShadows.Count -le $i) { return }
+    $shadow = $script:WhaleShadows[$i]
+    if (-not $shadow) { return }
+    if ($opacity -le 0.01) { $shadow.Visibility = [System.Windows.Visibility]::Collapsed; return }
+    $shadow.Width = $width; $shadow.Height = $height; $shadow.Opacity = $opacity
+    $shadow.Visibility = [System.Windows.Visibility]::Visible
+    $left = (([double]$pos.x - [double]$script:CropX) * [double]$script:S) - $width / 2.0
+    $top = (([double]$pos.y - 2.0 - [double]$script:CropY) * [double]$script:S) - $height / 2.0
+    [System.Windows.Controls.Canvas]::SetLeft($shadow, $left)
+    [System.Windows.Controls.Canvas]::SetTop($shadow, $top)
+    [System.Windows.Controls.Panel]::SetZIndex($shadow, [int][Math]::Round([double]$pos.y) - 1)
+  } catch { }
+}
+
+function Hide-IdleShadow([int]$i) {
+  try {
+    if ($script:WhaleShadows -and $script:WhaleShadows.Count -gt $i -and $script:WhaleShadows[$i]) {
+      $script:WhaleShadows[$i].Visibility = [System.Windows.Visibility]::Collapsed
+    }
+  } catch { }
+}
+
+function Hide-IdleEmote([int]$i) {
+  try {
+    if ($script:IdleEmotes -and $script:IdleEmotes.Count -gt $i -and $script:IdleEmotes[$i]) {
+      $script:IdleEmotes[$i].Visibility = [System.Windows.Visibility]::Collapsed
+    }
+  } catch { }
+}
+
+function Update-IdleEmote([int]$i, $trip, [double]$now, [string]$text, [bool]$sleepy) {
+  try {
+    if (-not $script:IdleEmotes -or $script:IdleEmotes.Count -le $i) { return }
+    $emote = $script:IdleEmotes[$i]
+    if (-not $emote) { return }
+    if ([string]$emote.Text -ne $text) { $emote.Text = $text }
+    $emote.FontSize = if ($sleepy) { 12.0 } else { 10.5 }
+    $emote.Foreground = if ($sleepy) {
+      New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(255, 243, 176))
+    } else {
+      New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(191, 233, 255))
+    }
+    $stayT = [Math]::Max(0.0, $now - [double]$trip.stayStartAt)
+    $frac = (($stayT / 1000.0) % 1.7) / 1.7
+    $emote.Opacity = if ($frac -lt 0.18) { $frac / 0.18 } else { [Math]::Max(0.0, (1.0 - $frac) / 0.82) }
+    $emote.Visibility = [System.Windows.Visibility]::Visible
+    $emW = if ($sleepy) { 22.0 } else { 48.0 }
+    $left = (([double]$trip.stayAt.x - [double]$script:CropX) * [double]$script:S) + 6.0 + $frac * 5.0
+    $top = (([double]$trip.stayAt.y - [double]$script:CropY) * [double]$script:S) - 18.0 - $frac * 11.0
+    if ($left -gt ([double]$script:W - $emW - 2.0)) { $left = [double]$script:W - $emW - 2.0 }
+    if ($left -lt 2.0) { $left = 2.0 }
+    if ($top -lt 2.0) { $top = 2.0 }
+    [System.Windows.Controls.Canvas]::SetLeft($emote, $left)
+    [System.Windows.Controls.Canvas]::SetTop($emote, $top)
+  } catch { }
+}
+
+function Hide-PetShadow([int]$i) {
+  Hide-IdleShadow $i
+}
+
 function Render-IdleWhale([int]$i, [string]$animName, [double]$now, $pos, [bool]$flip, [string]$tip) {
   $anim = $script:IdleAnims[$animName]
   $frames = $script:IdleFrames[$animName]
@@ -730,10 +795,14 @@ function Render-IdleWhale([int]$i, [string]$animName, [double]$now, $pos, [bool]
   $img.Opacity = 1.0
   Set-PetTooltip $img $tip
   if ($flip) { $img.RenderTransform = $script:FlipX } else { $img.RenderTransform = [System.Windows.Media.Transform]::Identity }
+  # A tiny walk bob makes the idle gait feel less like a sliding sticker.
+  $bob = 0.0
+  if ($animName -eq 'walk_idle') { $bob = -[Math]::Abs([Math]::Sin(($now / 115.0) + $i * 1.7)) * 2.4 }
   $left = (($pos.x - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
-  $top = (($pos.y - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+  $top = (($pos.y + $bob - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
   Set-ImagePosition $img $left $top
   [System.Windows.Controls.Panel]::SetZIndex($img, [int][Math]::Round($pos.y))
+  Set-IdleShadow $i $pos 24.0 5.5 0.95
   $script:ChairImgs[$i].Visibility = [System.Windows.Visibility]::Visible
   $script:HatImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:OverlayImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
@@ -757,6 +826,7 @@ function Render-SneakOutAt([int]$i, [double]$now, $pos, [bool]$flip, [string]$ti
   $top = (($pos.y - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
   Set-ImagePosition $img $left $top
   [System.Windows.Controls.Panel]::SetZIndex($img, [int][Math]::Round($pos.y))
+  Set-IdleShadow $i $pos 30.0 6.2 ([Math]::Max(0.0, $opacity * 0.95))
   $script:ChairImgs[$i].Visibility = [System.Windows.Visibility]::Visible
   $script:HatImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:OverlayImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
@@ -802,13 +872,25 @@ function Select-IdleActivity($trip) {
   $persona = $script:IdlePersonas[[string]$trip.personality]
   $activityKeys = @('wander', 'drink_water', 'nap_lounge', 'chat')
   $last = [string]$trip.lastActivity
+  $energyNow = if ($trip.ContainsKey('energy') -and $null -ne $trip.energy) { [double]$trip.energy } else { 0.7 }
+  $thirstNow = if ($trip.ContainsKey('thirst') -and $null -ne $trip.thirst) { [double]$trip.thirst } else { 0.4 }
   $eligible = @()
   $total = 0.0
   foreach ($activityKey in $activityKeys) {
     # No immediate repeat of drinking or napping; wandering may continue to
     # another scenic node. Weights are renormalised over the eligible choices.
     if ($activityKey -ne 'wander' -and $activityKey -eq $last) { continue }
-    $weight = [double]$persona.weights[$activityKey]
+    # Personality sets the baseline appetite; the whale's current energy and
+    # thirst bend it: tired whales nap more, thirsty ones drink more, and
+    # well-rested, not-too-thirsty whales wander/chat more.
+    $drive = switch ($activityKey) {
+      'wander' { 0.78 + 0.72 * $energyNow }
+      'drink_water' { 0.35 + 1.80 * $thirstNow }
+      'nap_lounge' { 0.25 + 2.00 * (1.0 - $energyNow) }
+      'chat' { 0.45 + 0.80 * $energyNow + 0.35 * (1.0 - $thirstNow) }
+      default { 1.0 }
+    }
+    $weight = [double]$persona.weights[$activityKey] * [double]$drive
     if ($weight -gt 0.0) { $eligible += $activityKey; $eligible += $weight; $total += $weight }
   }
   $roll = Get-IdleRoll ([string]$trip.sessionId) ([int]$trip.serial) ([int]$trip.step) 'activity'
@@ -850,7 +932,34 @@ function Set-IdleWalkTo($trip, [string]$destKey, [string]$activity, [double]$now
   return $true
 }
 
+function Update-IdleNeeds($trip, [double]$now) {
+  if (-not $trip.ContainsKey('energy')) { $trip.energy = 0.7 }
+  if (-not $trip.ContainsKey('thirst')) { $trip.thirst = 0.4 }
+  if (-not $trip.ContainsKey('needsAt')) { $trip.needsAt = $now; return }
+  $elapsedMs = [Math]::Max(0.0, $now - [double]$trip.needsAt)
+  if ($elapsedMs -le 0.0) { return }
+  $dtSec = $elapsedMs / 1000.0
+  $trip.needsAt = $now
+  $trip.energy = [Math]::Max(0.0, [Math]::Min(1.0, [double]$trip.energy - $dtSec * 0.0065))
+  $trip.thirst = [Math]::Max(0.0, [Math]::Min(1.0, [double]$trip.thirst + $dtSec * 0.0075))
+}
+
+function Complete-IdleActivity($trip) {
+  $activity = [string]$trip.activity
+  if ($activity -eq 'drink_water') {
+    $trip.thirst = [Math]::Max(0.05, [double]$trip.thirst * 0.18)
+    $trip.energy = [Math]::Min(1.0, [double]$trip.energy + 0.04)
+  } elseif ($activity -eq 'nap_lounge') {
+    $trip.energy = [Math]::Min(1.0, [double]$trip.energy + 0.58)
+    $trip.thirst = [Math]::Min(1.0, [double]$trip.thirst + 0.06)
+  } elseif ($activity -eq 'chat') {
+    $trip.energy = [Math]::Max(0.0, [double]$trip.energy - 0.02)
+  }
+}
+
 function Enter-IdleStay($trip, [string]$activity, [double]$now) {
+  Update-IdleNeeds $trip $now
+  $trip.stayStartAt = $now
   if ($activity -eq 'chat') {
     $trip.mode = 'stay'
     $trip.stayAnim = 'walk_idle'
@@ -888,6 +997,7 @@ function Enter-IdleStay($trip, [string]$activity, [double]$now) {
 function Start-IdleNextDecision($trip, [double]$now) {
   $net = $script:IdleNetwork
   if (-not $net) { return $false }
+  Update-IdleNeeds $trip $now
   if (($now - [double]$trip.tripStartAt) -ge [double]$trip.budgetMs) {
     Write-PetLog "idle budget spent -> heading out seat=$($trip.sessionId) personality=$($trip.personality) elapsedMs=$([int]($now - [double]$trip.tripStartAt))"
     return (Set-IdleWalkTo $trip ([string]$net.doorKey) 'leave' $now)
@@ -902,8 +1012,16 @@ function Start-IdleNextDecision($trip, [double]$now) {
     # Visit another whale that is currently working at its desk. If nobody is
     # working (or the target just left), fall back to a scenic stroll.
     $targets = @()
+    $busyTargets = @{}
+    foreach ($otherTrip in @($script:IdleTrips.Values)) {
+      if (-not $otherTrip -or $otherTrip.sessionId -eq $trip.sessionId) { continue }
+      if ($otherTrip.activity -eq 'chat' -and ($otherTrip.mode -eq 'walk' -or $otherTrip.mode -eq 'stay')) {
+        $busyTargets[[int]$otherTrip.chatTargetSeat] = $true
+      }
+    }
     for ($seatIdx = 0; $seatIdx -lt 6; $seatIdx++) {
       if ($seatIdx -eq [int]$trip.seatIndex) { continue }
+      if ($busyTargets.ContainsKey($seatIdx)) { continue }
       $targetSeat = $script:Seats[$seatIdx]
       if (-not $targetSeat -or $targetSeat.phase -ne 'at') { continue }
       if ([string]$targetSeat.id -eq [string]$trip.sessionId) { continue }
@@ -972,9 +1090,12 @@ function Start-IdleTrip([int]$i, $seat, [double]$now) {
   $roll = Get-IdleRoll $sid $serial 0 'budget'
   $budgetMin = [double]$persona.budgetMinMs
   $budget = $budgetMin + $roll * ([double]$persona.budgetMaxMs - $budgetMin)
+  $energyStart = 0.55 + (Get-IdleRoll $sid $serial 0 'energy') * 0.35
+  $thirstStart = 0.22 + (Get-IdleRoll $sid $serial 0 'thirst') * 0.36
   $trip = @{
     sessionId = $sid; personality = $personality; serial = $serial; step = 0
     seatIndex = $i; chatTargetSeat = -1; chatScriptIndex = 0; chatLineCount = 0; chatStartAt = 0.0
+    energy = $energyStart; thirst = $thirstStart; needsAt = $now; stayStartAt = 0.0
     tripStartAt = $now; startedAt = $now; budgetMs = $budget
     node = ("s$i"); destNode = ''; activity = ''; lastActivity = ''
     points = @(); total = 0.0; duration = 1.0
@@ -992,6 +1113,7 @@ function Start-IdleReturn([int]$i, $seat, [double]$now) {
   if (-not $trip) { return }
   if ($trip.mode -eq 'return') { return }
   Hide-IdleChatBubble $i
+  Hide-IdleEmote $i
   $goal = "s$i"
   $points = $trip.points
   $total = [double]$trip.total
@@ -1068,6 +1190,14 @@ function Update-IdleChatBubble([int]$i, $trip, [double]$now) {
     $anchorX = [double]$trip.stayAt.x
     $anchorY = [double]$trip.stayAt.y - 68.0
   }
+  # If several visitors are chatting at once, stagger their bubbles upward
+  # by seat order so they do not print on top of each other.
+  $stackCount = 0
+  foreach ($otherTrip in @($script:IdleTrips.Values)) {
+    if (-not $otherTrip -or $otherTrip.sessionId -eq $trip.sessionId) { continue }
+    if ($otherTrip.mode -eq 'stay' -and $otherTrip.activity -eq 'chat' -and [int]$otherTrip.seatIndex -lt $i) { $stackCount++ }
+  }
+  $anchorY -= $stackCount * 118.0
   $bw = [double]$bubble.Width
   try { $bubble.Measure((New-Object System.Windows.Size($bw, 1000.0))) } catch { }
   $bh = if ($bubble.DesiredSize.Height -gt 0) { [double]$bubble.DesiredSize.Height } else { 22.0 }
@@ -1081,6 +1211,20 @@ function Update-IdleChatBubble([int]$i, $trip, [double]$now) {
   if ($top -gt $maxTop) { $top = $maxTop }
   [System.Windows.Controls.Canvas]::SetLeft($bubble, $left)
   [System.Windows.Controls.Canvas]::SetTop($bubble, $top)
+}
+
+function Test-IdleChatTargetSpeaking([int]$seatIdx, [double]$now) {
+  foreach ($trip in $script:IdleTrips.Values) {
+    if (-not $trip -or $trip.mode -ne 'stay' -or $trip.activity -ne 'chat') { continue }
+    if ([int]$trip.chatTargetSeat -ne $seatIdx) { continue }
+    if ($now -ge [double]$trip.stayUntil) { continue }
+    $chatScript = @($script:IdleChatScripts[([int]$trip.chatScriptIndex % $script:IdleChatScripts.Count)])
+    $lineIdx = [int]([Math]::Floor(($now - [double]$trip.chatStartAt) / [double]$script:IdleChatLineMs))
+    if ($lineIdx -lt 0) { $lineIdx = 0 }
+    if ($lineIdx -ge $chatScript.Count) { $lineIdx = $chatScript.Count - 1 }
+    if ([string]$chatScript[$lineIdx].who -eq 'target') { return $true }
+  }
+  return $false
 }
 
 function Update-IdleTrip([int]$i, $seat, [double]$now) {
@@ -1107,6 +1251,8 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
     }
     if ($trip.mode -eq 'stay') {
       if ($now -ge [double]$trip.stayUntil) {
+        Hide-IdleEmote $i
+        Complete-IdleActivity $trip
         if ($trip.activity -eq 'chat') {
           Hide-IdleChatBubble $i
           Write-PetLog "idle chat finished visitor=$($trip.sessionId)"
@@ -1134,6 +1280,24 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
         $targetStation = $script:Stations[$targetIdx]
         $chatFlip = ([double]$targetStation.seatX -lt [double]$trip.stayAt.x)
         Render-IdleWhale $i 'walk_idle' $now $trip.stayAt $chatFlip "$($trip.stayLabel) · $title"
+        return
+      }
+      if ($trip.activity -eq 'nap_lounge') {
+        $remainMs = [double]$trip.stayUntil - $now
+        if ($remainMs -le 650.0) {
+          # Waking up: hide the floating z's and switch to the awake pose for
+          # the last moment before choosing the next activity.
+          Hide-IdleEmote $i
+          Render-IdleWhale $i 'walk_idle' $now $trip.stayAt $false "刚睡醒 · $title"
+          return
+        }
+        Update-IdleEmote $i $trip $now 'z z' $true
+        Render-IdleWhale $i ([string]$trip.stayAnim) $now $trip.stayAt $false "$($trip.stayLabel) · $title"
+        return
+      }
+      if ($trip.activity -eq 'drink_water') {
+        Update-IdleEmote $i $trip $now '咕噜咕噜' $false
+        Render-IdleWhale $i ([string]$trip.stayAnim) $now $trip.stayAt $false "$($trip.stayLabel) · $title"
         return
       }
       Render-IdleWhale $i ([string]$trip.stayAnim) $now $trip.stayAt $false "$($trip.stayLabel) · $title"
@@ -1327,6 +1491,7 @@ function Update-Simulation {
     $item = $script:SessionById[$seat.id]
     $state = 'idle'
     if ($phase -ne 'linger' -and $item -and $item.state -ne 'idle') { $state = [string]$item.state }
+    if ($item -and $state -ne 'linger' -and (Test-IdleChatTargetSpeaking $i $now)) { $state = 'chat_respond' }
     Render-Seated $i $state $now $item
   }
 
@@ -1340,6 +1505,8 @@ function Update-Simulation {
 
 function Hide-Seat([int]$i) {
   Hide-IdleChatBubble $i
+  Hide-IdleEmote $i
+  Hide-IdleShadow $i
   $script:WhaleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:WhaleImgs[$i].ToolTip = $null
   $script:WhaleImgs[$i].RenderTransform = [System.Windows.Media.Transform]::Identity
@@ -1360,6 +1527,22 @@ function Set-SubImagePosition($img, [double]$cx, [double]$cy) {
   Set-ImagePosition $img $l $t
 }
 
+function Set-SubShadow([int]$slotKey, [double]$cx, [double]$cy, [double]$opacity) {
+  try {
+    if (-not $script:SubShadows -or $script:SubShadows.Count -le $slotKey) { return }
+    $shadow = $script:SubShadows[$slotKey]
+    if (-not $shadow) { return }
+    if ($opacity -le 0.01) { $shadow.Visibility = [System.Windows.Visibility]::Collapsed; return }
+    $shadow.Opacity = $opacity
+    $shadow.Visibility = [System.Windows.Visibility]::Visible
+    $left = (($cx - [double]$script:CropX) * [double]$script:S) - $shadow.Width / 2.0
+    $top = (($cy - 2.0 - [double]$script:CropY) * [double]$script:S) - $shadow.Height / 2.0
+    [System.Windows.Controls.Canvas]::SetLeft($shadow, $left)
+    [System.Windows.Controls.Canvas]::SetTop($shadow, $top)
+    [System.Windows.Controls.Panel]::SetZIndex($shadow, [int][Math]::Round($cy) - 1)
+  } catch { }
+}
+
 function Set-SubFrame($subImg, [string]$animName, [double]$now, [int]$slotKey) {
   $subAnim = $script:SubAnims[$animName]
   $childFrames = $script:SubFrames[$animName]
@@ -1370,6 +1553,7 @@ function Set-SubFrame($subImg, [string]$animName, [double]$now, [int]$slotKey) {
 function Clear-SubSlot([int]$slotKey) {
   $subImg = $script:SubImgs[$slotKey]
   $subImg.Visibility = [System.Windows.Visibility]::Collapsed
+  Set-SubShadow $slotKey 0.0 0.0 0.0
   $subImg.Opacity = 1.0
   $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
   Set-SubImagePosition $subImg $script:SubBaseX[$slotKey] $script:SubBaseY[$slotKey]
@@ -1418,6 +1602,7 @@ function Render-Subwhales([int]$i, $item, [double]$now) {
         $subImg.Visibility = [System.Windows.Visibility]::Collapsed
         $subImg.Opacity = 1.0
         $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
+        Set-SubShadow $slotKey 0.0 0.0 0.0
         continue
       }
       $present[$nextId] = $true
@@ -1453,6 +1638,7 @@ function Render-Subwhales([int]$i, $item, [double]$now) {
           if ([double]$slot.toX -lt [double]$slot.fromX) { $subImg.RenderTransform = $script:FlipX } else { $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity }
           Set-SubImagePosition $subImg $x $y
           $subImg.Visibility = [System.Windows.Visibility]::Visible
+          Set-SubShadow $slotKey $x $y 1.0
           continue
         }
       }
@@ -1463,6 +1649,7 @@ function Render-Subwhales([int]$i, $item, [double]$now) {
       $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
       Set-SubImagePosition $subImg $script:SubBaseX[$slotKey] $script:SubBaseY[$slotKey]
       $subImg.Visibility = [System.Windows.Visibility]::Visible
+      Set-SubShadow $slotKey $script:SubBaseX[$slotKey] $script:SubBaseY[$slotKey] 1.0
       continue
     }
 
@@ -1488,6 +1675,7 @@ function Render-Subwhales([int]$i, $item, [double]$now) {
         $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity
         Set-SubImagePosition $subImg ([double]$slot.fromX) ([double]$slot.fromY)
         $subImg.Visibility = [System.Windows.Visibility]::Visible
+        Set-SubShadow $slotKey ([double]$slot.fromX) ([double]$slot.fromY) 1.0
         continue
       }
       $slot.phase = 'exit'
@@ -1509,6 +1697,7 @@ function Render-Subwhales([int]$i, $item, [double]$now) {
         if ([double]$slot.toX -lt [double]$slot.fromX) { $subImg.RenderTransform = $script:FlipX } else { $subImg.RenderTransform = [System.Windows.Media.Transform]::Identity }
         Set-SubImagePosition $subImg $x $y
         $subImg.Visibility = [System.Windows.Visibility]::Visible
+        Set-SubShadow $slotKey $x ($y + [Math]::Sin($p * [Math]::PI) * 4.0) ([double]$subImg.Opacity)
       } else {
         Clear-SubSlot $slotKey
       }
@@ -1551,6 +1740,7 @@ function Render-Travel([int]$i, $pos, [string]$animName, [double]$now, [bool]$fl
   $top = (($pos.y - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
   Set-ImagePosition $img $left $top
   [System.Windows.Controls.Panel]::SetZIndex($img, [int][Math]::Round($pos.y))
+  Set-IdleShadow $i $pos 40.0 8.0 0.95
   $hatImg = $script:HatImgs[$i]
   if ($seatNow) {
     $hatIdx = Get-HatIndex ([string]$seatNow.id)
@@ -1611,6 +1801,7 @@ function Render-Seated([int]$i, [string]$state, [double]$now, $item) {
   $top = (($station.seatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
   Set-ImagePosition $img $left $top
   [System.Windows.Controls.Panel]::SetZIndex($img, [int]$station.seatY)
+  Hide-IdleShadow $i
   $hatImg = $script:HatImgs[$i]
   if ($item) {
     $hatIdx = Get-HatIndex ([string]$item.id)
@@ -1856,6 +2047,7 @@ $script:WhaleImgs = @()
 $script:ChairImgs = @()
 $script:HatImgs = @()
 $script:SubImgs = @()
+$script:SubShadows = @()
 $script:SubBaseX = @()
 $script:SubBaseY = @()
 $script:SubSlots = @{}
@@ -1869,6 +2061,9 @@ $script:TrayTipShown = $false
 $script:TrayPfc = $null
 $script:ChatBubbles = @()
 $script:ChatTexts = @()
+$script:WhaleShadows = @()
+$script:SubShadows = @()
+$script:IdleEmotes = @()
 $script:OverlayImgs = @()
 $script:BubbleImgs = @()
 $script:DotImgs = @()
@@ -2206,6 +2401,14 @@ try {
       [System.Windows.Controls.Panel]::SetZIndex($subImg, [int][Math]::Round($station.seatY + [double]$subOff.y))
       [void]$canvas.Children.Add($subImg)
       $script:SubImgs += $subImg
+      $subShadow = New-Object System.Windows.Shapes.Ellipse
+      $subShadow.Width = 15.0
+      $subShadow.Height = 3.2
+      $subShadow.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(68, 4, 8, 14))
+      $subShadow.IsHitTestVisible = $false
+      $subShadow.Visibility = [System.Windows.Visibility]::Collapsed
+      [void]$canvas.Children.Add($subShadow)
+      $script:SubShadows += $subShadow
     }
   }
 
@@ -2267,6 +2470,44 @@ try {
   [void]$canvas.Children.Add($queueBadge)
   $script:QueueBadge = $queueBadge
   $script:QueueBadgeText = $queueBadgeText
+
+  # Soft grounding shadows for walking/standing/traveling whales and tiny
+  # floating pixel-font emotes (z z for naps, 咕噜咕噜 for water).
+  $script:WhaleShadows = @()
+  $script:IdleEmotes = @()
+  for ($fxIdx = 0; $fxIdx -lt 6; $fxIdx++) {
+    $shadowEllipse = New-Object System.Windows.Shapes.Ellipse
+    $shadowBrush = New-Object System.Windows.Media.RadialGradientBrush
+    $shadowStopA = New-Object System.Windows.Media.GradientStop
+    $shadowStopA.Color = [System.Windows.Media.Color]::FromArgb(122, 5, 9, 16)
+    $shadowStopA.Offset = 0.0
+    $shadowStopB = New-Object System.Windows.Media.GradientStop
+    $shadowStopB.Color = [System.Windows.Media.Color]::FromArgb(0, 5, 9, 16)
+    $shadowStopB.Offset = 1.0
+    [void]$shadowBrush.GradientStops.Add($shadowStopA)
+    [void]$shadowBrush.GradientStops.Add($shadowStopB)
+    $shadowEllipse.Fill = $shadowBrush
+    $shadowEllipse.Width = 24.0
+    $shadowEllipse.Height = 5.5
+    $shadowEllipse.IsHitTestVisible = $false
+    $shadowEllipse.Visibility = [System.Windows.Visibility]::Collapsed
+    [void]$canvas.Children.Add($shadowEllipse)
+    $script:WhaleShadows += $shadowEllipse
+
+    $emoteText = New-Object System.Windows.Controls.TextBlock
+    $emoteText.FontFamily = if ($script:UiFont) { $script:UiFont } else { New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI') }
+    $emoteText.FontSize = 11.0
+    $emoteText.Foreground = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(255, 243, 176))
+    $emoteText.IsHitTestVisible = $false
+    $emoteText.Visibility = [System.Windows.Visibility]::Collapsed
+    try {
+      [System.Windows.Media.TextOptions]::SetTextFormattingMode($emoteText, [System.Windows.Media.TextFormattingMode]::Display)
+      [System.Windows.Media.TextOptions]::SetTextRenderingMode($emoteText, [System.Windows.Media.TextRenderingMode]::Aliased)
+    } catch { }
+    [System.Windows.Controls.Panel]::SetZIndex($emoteText, 1550)
+    [void]$canvas.Children.Add($emoteText)
+    $script:IdleEmotes += $emoteText
+  }
 
   # One pixel-font speech bubble per idle visitor seat; shown only while that
   # whale is chatting with a working coworker. Bubbles follow the speaker.
