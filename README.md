@@ -10,7 +10,7 @@ A borderless pixel-art whale-office desktop pet for DeepSeek Harness on Windows.
 
 ![鲸鱼工位桌宠预览：像素鲸鱼在办公室里工作、等审批、摸鱼、溜走](docs/preview.png)
 
-> **版本说明**：插件代码版本 **0.3.1**；美术素材来自 **DSH Pixel Whale Office Assets v2.1.0**（由 Gemini 协助生成）。素材版本和代码分开记。
+> **版本说明**：插件代码版本 **0.4.0**；美术素材来自 **DSH Pixel Whale Office Assets v2.1.0 + v2.2.0 补充动作/表情包 + 节日背景 v2.4**（由 Gemini 协助生成）。素材版本和代码分开记。
 
 ## 它能做什么
 
@@ -34,7 +34,13 @@ A borderless pixel-art whale-office desktop pet for DeepSeek Harness on Windows.
 - **生命感升级（v0.3.0）**：
   - **身体驱动**：每只外出的鲸鱼带有隐藏的体力与口渴值（由会话 id + 趟数哈希初始化）。走路会慢慢消耗体力、增加口渴；接水真正解渴、打盹恢复体力、聊天只耗一点点。选下一步时用 **性格基线 × 当前身体状态** 加权：越渴越想去喝水，越累越想打盹，精力足又不太渴时更爱闲逛或找同事聊天。因此会自然出现“逛累了去喝水 → 解渴后闲逛 → 犯困打盹 → 睡饱醒来继续逛”的因果链，每次随机仍可按会话+趟数复现。
   - **落地阴影**：主鲸鱼上下班跑动、闲置鲸鱼走路/聊天/喝水/打盹都会在脚下画一团柔和的径向渐变椭圆影子（随淡出一起变淡）；每只子代理小鲸鱼也有小投影，不再像贴图浮在半空。
-  - **小动作与表情**：闲置鲸鱼走路/聊天时有轻微上下颠动（不改变脚点与安全路径）；打盹素材本身已自带 zZ，不再额外叠加文字（v0.3.1 修正）；最后 0.65 秒提前换成清醒姿势准备起身；接水时旁边漂 `咕噜咕噜`。聊天气泡错开排布，同一目标同时只接待一位访客；工作鲸鱼轮到回话时会暂停打字、换成放松的 `chat_respond` 姿态（复用现有帧，帽子继续跟头），说完再继续敲屏幕。
+  - **小动作与表情**：闲置鲸鱼走路/聊天时有轻微上下颠动（不改变脚点与安全路径）；打盹素材本身已自带 zZ，不再额外叠加文字（v0.3.1 修正）；睡醒后用 v2.2 的 `wake_stretch` 伸懒腰 0.8 秒再起身；接水时旁边漂 `咕噜咕噜`。聊天气泡错开排布，同一目标同时只接待一位访客；工作鲸鱼轮到回话时会暂停打字、换成放松的 `chat_respond` 姿态（复用现有帧，帽子继续跟头），说完再继续敲屏幕。
+- **v2.2 素材接入（v0.4.0）**：
+  - **闲置补充动作表** `whale_idle_extra_spritesheet.png`（160×160，4×4 格，每格 40×40）：`wake_stretch` 睡醒伸懒腰（一次性 0.8 秒）、`chat_talk` 站着说话、`chat_listen` 歪头倾听、`curious_look` 到景观点后东张西望 0.7–1.6 秒再决定下一站。
+  - **工位小动作** `whale_seated_fidget_spritesheet.png`（160×120，4×3 格，40×40，已含转椅）：`seated_look_around` 用于工作鲸鱼回话时暂停打字；`seated_yawn_stretch`、`seated_sip_cup` 让空闲坐在工位的鲸鱼在 24 秒周期里偶尔打哈欠/捧杯喝水（帽子继续跟着头动）。
+  - **补充表情** `effects_extra_spritesheet.png`（128×16，8 个 16×16 图标）：聊到相应台词时在说话者旁边显示愤怒青筋/汗滴/问号/省略号/爱心小图标。
+  - **环境微动** `office_ambient_extras.png`（64×16）：饮水机水桶气泡 2 帧浮动 + 3 颗柔和浮尘缓慢漂移，使用独立画布层，不挡鼠标。
+- **节日背景 v2.4（v0.4.0）**：更新 `office_bg_christmas.png` 与 `office_bg_lunar_new_year.png`（1344×756 → 940×688 镂空切图）；圣诞树/金桔盆栽移到左下角，饮水机与右侧走道完全露出来，旧版“树挡住接水鲸鱼”的问题从美术源头解决。`lib/assets` 同步为 16 张内容哈希 PNG（12 张基线 + 4 张补充，节日背景换成 v2.4 哈希）。
 - **紧凑平铺菜单（v0.1.9）**：WPF 的自绘 `MenuItem` 模板去掉图标列，`ContextMenu` 换成只含 `ItemsPresenter` 的扁平淡框模板并移除默认分隔线，菜单左侧不再残留白色空栏或竖条印子；主题子菜单仍保留。
 - **像素风 UI（v0.1.6）**：随包附带 OFL 许可的 **Fusion Pixel 12px Proportional SC**（`pet/fonts/…ttf` + OFL 文本）；右键菜单、主题子菜单、悬停提示条、托盘菜单和 `+N` 排队角标统一用像素字体，`Display + Aliased` 渲染保持点阵边缘。字体缺失时自动回退系统字体。**v0.1.7** 主题子菜单改用标题前的单个 `*` 标记当前项（去掉 WPF 复选框列）；**v0.1.8** 修掉真正根因：PowerShell 变量名大小写不敏感，原来的遍历变量 `$themeChoice` 与 `$script:ThemeChoice` 实际是同一个变量，导致每一行都等于“当前主题”，现在改用 `$choiceKey`，只有当前主题那一项带 `*`。**v0.1.9** 换成自绘紧凑 `MenuItem` 模板（`pet/menu-template.xaml`，无图标列）和扁平的 `ContextMenu` 模板（`pet/context-menu-template.xaml`），去掉系统模板在菜单左侧保留的白色图标列空栏/竖条印子；默认分隔线也移除了，主题子菜单、悬停高亮与点击逻辑保留。
 - **托盘入口（v0.1.7）**：右键菜单的「收起桌宠（托盘）」把窗口藏到系统托盘，不退出进程；点托盘小鲸鱼图标（或右键 →「显示鲸鱼工位」）随时重新打开。要彻底退出请用托盘右键菜单的「退出桌宠（彻底）」。托盘图标在收起到通知区域溢出区时，Windows 11 可能默认折叠在 `^` 里。**v0.1.9** 托盘图标改为裁切小鲸鱼脸部并放大约 1.7 倍（鲸鱼实际占图标宽度约 92%），不再缩在透明画布中间显得很小。
@@ -97,7 +103,7 @@ dsh-whale-office/
 │  ├─ sub_whale_spritesheet.png  sub-agent baby whales v2.1 (112×96, 28×24 cells: enter/typing/done+waiting/exit)
 │  ├─ effects_spritesheet.png / screen_overlays.png
 │  └─ door_anim.png          sliding glass door, 3 frames (720×320)
-├─ lib/assets/               Original v2.1.0 assets, content-hashed, exported via ./assets/*
+├─ lib/assets/               Shipped PNG assets (v2.1 base + v2.2 extras + v2.4 holiday bg), content-hashed, exported via ./assets/*
 ├─ docs/
 │  ├─ DETAIL.md              Full architecture and behavior notes (中文)
 │  ├─ PREVIEW.md / PREVIEW.zh.md / preview.png
@@ -114,12 +120,12 @@ dsh-whale-office/
 ## 测试
 
 - `node --test tests/run.test.mjs`：30 个用例，覆盖 `client.js` 的子代理状态归类／父会话聚合／4 只上限／归档与空白过滤，Host `sanitizeSessions` 的状态白名单（`done` 会被丢弃）、截断与坏数据，以及素材尺寸、像素字体与安全路线等不变量。
-- `powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tests/pet-tests.ps1`：16 个用例，覆盖 BOM/语法、v2.1 素材完整性、节日日期规则、9 种帽子哈希、逐帧跟头偏移表、逐像素 alpha 分层窗口、7 个活跃会话的排队/让座与 v2.1 抢占优先级、4 种闲置性格哈希、单星主题菜单/平铺菜单模板/托盘入口/最短返程网络/四性格加权随机与聊天台词/体力口渴驱动/阴影与表情/回话姿态，以及固定时钟下的真实 WPF 渲染回归（子代理入场/完工先 `done` 再 `exit_run` 跑走并消失、+N 排队角标等）。
-- `npm test` 依次跑上面两套；合计 **48 个用例**。
+- `powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tests/pet-tests.ps1`：16 个用例，覆盖 BOM/语法、v2.1 素材完整性、节日日期规则、9 种帽子哈希、逐帧跟头偏移表、逐像素 alpha 分层窗口、7 个活跃会话的排队/让座与 v2.1 抢占优先级、4 种闲置性格哈希、单星主题菜单/平铺菜单模板/托盘入口/最短返程网络/四性格加权随机与聊天台词/体力口渴驱动/阴影与表情/回话姿态/v2.2 扩充动作与环境微动，以及固定时钟下的真实 WPF 渲染回归（子代理入场/完工先 `done` 再 `exit_run` 跑走并消失、+N 排队角标等）。
+- `npm test` 依次跑上面两套；合计 **49 个用例**。
 
 ## 许可
 
 - **代码**：MIT，见 [LICENSE](LICENSE)。
-- **像素素材**：DSH Pixel Whale Office Assets **v2.1.0**（随包附带，含 4 套办公室背景、在岗/休闲两套鲸鱼精灵、8 顶帽子、4 行子代理小鲸鱼（进场/工作/完工+等审批/退场）、空椅、显示器覆盖层、特效图标和滑动门帧）。素材由本项目的作者通过 Gemini 生成并随插件分发。
+- **像素素材**：DSH Pixel Whale Office Assets **v2.1.0 + v2.2.0 补充包 + 节日背景 v2.4**（随包附带，含 4 套办公室背景（其中圣诞/新年背景为 v2.4 新版）、在岗/休闲/补充动作三套鲸鱼精灵、工位小动作表、8 顶帽子、4 行子代理小鲸鱼、空椅、显示器覆盖层、特效与补充表情图标、环境微动图标和滑动门帧）。素材由本项目的作者通过 Gemini 生成并随插件分发。
 
 欢迎提 Issue 或 PR 一起把这只小鲸鱼养得更好。

@@ -299,17 +299,27 @@ test('assets: sprite sheets and background cutouts have expected dimensions', ()
   assert.deepEqual(pngSize('pet/hats_spritesheet.png'), { width: 320, height: 40 });
   assert.deepEqual(pngSize('pet/whale_idle_spritesheet.png'), { width: 160, height: 120 });
   assert.deepEqual(pngSize('pet/sub_whale_spritesheet.png'), { width: 112, height: 96 });
+  assert.deepEqual(pngSize('pet/whale_idle_extra_spritesheet.png'), { width: 160, height: 160 });
+  assert.deepEqual(pngSize('pet/whale_seated_fidget_spritesheet.png'), { width: 160, height: 120 });
+  assert.deepEqual(pngSize('pet/effects_extra_spritesheet.png'), { width: 128, height: 16 });
+  assert.deepEqual(pngSize('pet/office_ambient_extras.png'), { width: 64, height: 16 });
   for (const name of ['office_bg_cutout.png', 'office_bg_christmas_cutout.png', 'office_bg_lunar_new_year_cutout.png', 'office_bg_halloween_cutout.png']) {
     assert.deepEqual(pngSize(`pet/${name}`), { width: 940, height: 688 }, name);
   }
 });
 
-test('assets: lib/assets exposes all 12 original v2.1 PNGs with unique hashed names', () => {
+test('assets: lib/assets exposes all 16 shipped PNGs with unique hashed names (v2.2 expansion + holiday bg v2.4)', () => {
   const files = fs.readdirSync(path.join(ROOT, 'lib/assets')).filter(x => x.endsWith('.png'));
-  assert.equal(files.length, 12);
-  assert.equal(new Set(files.map(x => x.replace(/-[0-9a-f]{12}\.png$/, ''))).size, 12);
+  assert.equal(files.length, 16);
+  assert.equal(new Set(files.map(x => x.replace(/-[0-9a-f]{12}\.png$/, ''))).size, 16);
   assert.ok(files.some(x => x.startsWith('whale_idle_spritesheet-')));
   assert.ok(files.some(x => x.startsWith('sub_whale_spritesheet-a18b709cc047')));
+  assert.ok(files.includes('whale_idle_extra_spritesheet-961aa1258c89.png'));
+  assert.ok(files.includes('whale_seated_fidget_spritesheet-0a35acd6bb00.png'));
+  assert.ok(files.includes('effects_extra_spritesheet-d72808b7391b.png'));
+  assert.ok(files.includes('office_ambient_extras-33428bdec269.png'));
+  assert.ok(files.includes('office_bg_christmas-aa6d9432640b.png'));
+  assert.ok(files.includes('office_bg_lunar_new_year-09c1f9eac88f.png'));
 });
 
 test('pet script: UTF-8 BOM preserved and v2.1 sub-whale lifecycle constants exist', () => {

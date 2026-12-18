@@ -109,6 +109,18 @@ $script:IdleAnims = @{
   drink_water = @{ row = 1; frames = 4; fps = 4.0 }
   nap_lounge = @{ row = 2; frames = 4; fps = 3.0 }
 }
+$script:IdleExtraAnims = @{
+  wake_stretch = @{ row = 0; frames = 4; fps = 4.0 }
+  chat_talk    = @{ row = 1; frames = 4; fps = 6.0 }
+  chat_listen  = @{ row = 2; frames = 4; fps = 4.0 }
+  curious_look = @{ row = 3; frames = 4; fps = 3.0 }
+}
+$script:SeatedFidgetAnims = @{
+  seated_yawn_stretch = @{ row = 0; frames = 4; fps = 4.0 }
+  seated_sip_cup      = @{ row = 1; frames = 4; fps = 4.0 }
+  seated_look_around  = @{ row = 2; frames = 4; fps = 3.0 }
+}
+$script:IdleWakeMs = 800.0
 $script:IdleWalkSpeed = 115.0
 $script:IdleLeaveSpeed = 150.0
 $script:IdleReturnSpeed = 170.0
@@ -218,7 +230,9 @@ $script:StateVisuals = @{
   done     = @{ anim = 'slacking'; bubble = 'slack_bubble'; overlay = 'slacking_snake' }
   failed   = @{ anim = 'waiting_approval'; bubble = 'alert_bubble'; dot = 'unread_dot'; overlay = 'waiting_amber' }
   idle     = @{ anim = 'cooldown_play'; bubble = 'music_note' }
-  chat_respond = @{ anim = 'cooldown_play'; bubble = $null; overlay = $null }
+  chat_respond = @{ anim = 'seated_look_around'; bubble = $null; overlay = $null }
+  idle_yawn    = @{ anim = 'seated_yawn_stretch'; bubble = $null; overlay = $null }
+  idle_sip     = @{ anim = 'seated_sip_cup'; bubble = $null; overlay = $null }
 }
 
 $script:EffectOffsets = @{
@@ -237,6 +251,8 @@ $script:StatusLabels = @{
   failed   = '出错待看'
   idle     = '空闲'
   chat_respond = '回话中'
+  idle_yawn    = '打哈欠'
+  idle_sip     = '喝口水'
 }
 
 function New-Point([double]$x, [double]$y) { return @{ x = $x; y = $y } }
@@ -784,10 +800,14 @@ function Hide-PetShadow([int]$i) {
   Hide-IdleShadow $i
 }
 
-function Render-IdleWhale([int]$i, [string]$animName, [double]$now, $pos, [bool]$flip, [string]$tip) {
+function Render-IdleWhale([int]$i, [string]$animName, [double]$now, $pos, [bool]$flip, [string]$tip, [int]$frameOverride = -1) {
   $anim = $script:IdleAnims[$animName]
   $frames = $script:IdleFrames[$animName]
-  $idx = [int]([Math]::Floor(($now + $i * 83.0) / (1000.0 / $anim.fps))) % $anim.frames
+  if ($frameOverride -ge 0) {
+    $idx = [int][Math]::Min($frames.Count - 1, $frameOverride)
+  } else {
+    $idx = [int]([Math]::Floor(($now + $i * 83.0) / (1000.0 / $anim.fps))) % $anim.frames
+  }
   $img = $script:WhaleImgs[$i]
   $img.Source = $frames[$idx]
   $img.Visibility = [System.Windows.Visibility]::Visible
@@ -1068,7 +1088,7 @@ function Start-IdleNextDecision($trip, [double]$now) {
 function Get-IdleTripCurrentPos([int]$i, [double]$now) {
   $trip = $script:IdleTrips[$i]
   if (-not $trip) { return $null }
-  if ($trip.mode -eq 'stay') { return $trip.stayAt }
+  if ($trip.mode -eq 'stay' -or $trip.mode -eq 'wake' -or $trip.mode -eq 'look') { return $trip.stayAt }
   if (-not $trip.points -or @($trip.points).Count -lt 1) { return $null }
   $total = [double]$trip.total
   $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
@@ -1121,6 +1141,7 @@ function Start-IdleReturn([int]$i, $seat, [double]$now) {
   $duration = [double]$trip.duration
   $p = if ($duration -gt 0) { [Math]::Min(1.0, $elapsed / $duration) } else { 1.0 }
   $dist = $p * $total
+  if ($trip.mode -eq 'stay' -or $trip.mode -eq 'wake' -or $trip.mode -eq 'look') { $dist = $total }
   $startNode = [string]$trip.node
   $destNode = [string]$trip.destNode
   $candidates = @()
@@ -1165,6 +1186,9 @@ function Hide-IdleChatBubble([int]$i) {
     if ($script:ChatBubbles -and $script:ChatBubbles.Count -gt $i -and $script:ChatBubbles[$i]) {
       $script:ChatBubbles[$i].Visibility = [System.Windows.Visibility]::Collapsed
     }
+    if ($script:ChatEmoteImgs -and $script:ChatEmoteImgs.Count -gt $i -and $script:ChatEmoteImgs[$i]) {
+      $script:ChatEmoteImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+    }
   } catch { }
 }
 
@@ -1183,6 +1207,28 @@ function Update-IdleChatBubble([int]$i, $trip, [double]$now) {
   $bubble.Visibility = [System.Windows.Visibility]::Visible
   $targetIdx = [int]$trip.chatTargetSeat
   $targetStation = $script:Stations[$targetIdx]
+  # A tiny transparent-pixel reaction sticker (v2.2 effects extra sheet) rides
+  # beside the current speaker: question / ellipsis / angry vein / sweat drop / heart.
+  if ($script:ChatEmoteImgs -and $script:ChatEmoteImgs.Count -gt $i -and $script:ChatEmoteImgs[$i] -and $script:EffectExtraFrames) {
+    $chatEmote = $script:ChatEmoteImgs[$i]
+    $emoteMaps = @(
+      @('ellipsis', 'angry_vein', 'question', 'sweat_drop'),
+      @('ellipsis', 'sweat_drop', 'question', 'ellipsis'),
+      @('ellipsis', 'sweat_drop', 'question', 'heart')
+    )
+    $mapIdx = [int]$trip.chatScriptIndex % $emoteMaps.Count
+    $emoteName = [string]$emoteMaps[$mapIdx][$lineIdx]
+    if ($script:EffectExtraFrames.ContainsKey($emoteName)) {
+      $chatEmote.Source = $script:EffectExtraFrames[$emoteName]
+      $chatEmote.Visibility = [System.Windows.Visibility]::Visible
+      $emX = if ([string]$line.who -eq 'target') { [double]$targetStation.seatX + 42.0 } else { [double]$trip.stayAt.x + 26.0 }
+      $emY = if ([string]$line.who -eq 'target') { [double]$targetStation.seatY - 108.0 } else { [double]$trip.stayAt.y - 54.0 }
+      [System.Windows.Controls.Canvas]::SetLeft($chatEmote, (($emX - [double]$script:CropX) * [double]$script:S) - 7.0)
+      [System.Windows.Controls.Canvas]::SetTop($chatEmote, (($emY - [double]$script:CropY) * [double]$script:S) - 7.0)
+    } else {
+      $chatEmote.Visibility = [System.Windows.Visibility]::Collapsed
+    }
+  }
   if ([string]$line.who -eq 'target') {
     $anchorX = [double]$targetStation.seatX
     $anchorY = [double]$targetStation.seatY - 142.0
@@ -1233,7 +1279,7 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
   $item = $script:SessionById[$seat.id]
   $title = if ($item -and $item.title) { [string]$item.title } else { '未命名会话' }
   $guard = 0
-  while ($guard -lt 6) {
+  while ($guard -lt 8) {
     $guard++
     if ($trip.mode -eq 'return') {
       $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
@@ -1249,6 +1295,29 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
       Render-IdleWhale $i 'walk_idle' $now $pos $flip "回工位 · $title"
       return
     }
+    if ($trip.mode -eq 'look') {
+      if ($now -ge [double]$trip.lookUntil) {
+        if (-not (Start-IdleNextDecision $trip $now)) {
+          [void](Set-IdleWalkTo $trip ([string]$script:IdleNetwork.doorKey) 'leave' $now)
+        }
+        continue
+      }
+      Render-IdleWhale $i 'curious_look' $now $trip.stayAt $false "东张西望 · $title"
+      return
+    }
+    if ($trip.mode -eq 'wake') {
+      $wakeElapsed = [Math]::Max(0.0, $now - [double]$trip.wakeStartedAt)
+      if ($wakeElapsed -ge [double]$script:IdleWakeMs) {
+        if (-not (Start-IdleNextDecision $trip $now)) {
+          [void](Set-IdleWalkTo $trip ([string]$script:IdleNetwork.doorKey) 'leave' $now)
+        }
+        continue
+      }
+      $wakeIdx = [int][Math]::Floor($wakeElapsed / ([double]$script:IdleWakeMs / 4.0))
+      if ($wakeIdx -gt 3) { $wakeIdx = 3 }
+      Render-IdleWhale $i 'wake_stretch' $now $trip.stayAt $false "伸个懒腰 · $title" $wakeIdx
+      return
+    }
     if ($trip.mode -eq 'stay') {
       if ($now -ge [double]$trip.stayUntil) {
         Hide-IdleEmote $i
@@ -1256,6 +1325,12 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
         if ($trip.activity -eq 'chat') {
           Hide-IdleChatBubble $i
           Write-PetLog "idle chat finished visitor=$($trip.sessionId)"
+        }
+        if ($trip.activity -eq 'nap_lounge') {
+          # One-shot 800ms wake stretch from the v2.2 idle-expansion sheet.
+          $trip.mode = 'wake'
+          $trip.wakeStartedAt = [double]$trip.stayUntil
+          continue
         }
         if (-not (Start-IdleNextDecision $trip $now)) {
           [void](Set-IdleWalkTo $trip ([string]$script:IdleNetwork.doorKey) 'leave' $now)
@@ -1279,19 +1354,12 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
         Update-IdleChatBubble $i $trip $now
         $targetStation = $script:Stations[$targetIdx]
         $chatFlip = ([double]$targetStation.seatX -lt [double]$trip.stayAt.x)
-        Render-IdleWhale $i 'walk_idle' $now $trip.stayAt $chatFlip "$($trip.stayLabel) · $title"
-        return
-      }
-      if ($trip.activity -eq 'nap_lounge') {
-        $remainMs = [double]$trip.stayUntil - $now
-        if ($remainMs -le 650.0) {
-          # Waking up: hide the floating z's and switch to the awake pose for
-          # the last moment before choosing the next activity.
-          Hide-IdleEmote $i
-          Render-IdleWhale $i 'walk_idle' $now $trip.stayAt $false "刚睡醒 · $title"
-          return
-        }
-        Render-IdleWhale $i ([string]$trip.stayAnim) $now $trip.stayAt $false "$($trip.stayLabel) · $title"
+        $chatScript = @($script:IdleChatScripts[([int]$trip.chatScriptIndex % $script:IdleChatScripts.Count)])
+        $chatLineIdx = [int]([Math]::Floor(($now - [double]$trip.chatStartAt) / [double]$script:IdleChatLineMs))
+        if ($chatLineIdx -lt 0) { $chatLineIdx = 0 }
+        if ($chatLineIdx -ge $chatScript.Count) { $chatLineIdx = $chatScript.Count - 1 }
+        $visitorAnim = if ([string]$chatScript[$chatLineIdx].who -eq 'visitor') { 'chat_talk' } else { 'chat_listen' }
+        Render-IdleWhale $i $visitorAnim $now $trip.stayAt $chatFlip "$($trip.stayLabel) · $title"
         return
       }
       if ($trip.activity -eq 'drink_water') {
@@ -1299,6 +1367,8 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
         Render-IdleWhale $i ([string]$trip.stayAnim) $now $trip.stayAt $false "$($trip.stayLabel) · $title"
         return
       }
+      # nap_lounge sprite frames already include their own zZ; do not overlay
+      # another Zzz text here. The wake stretch starts once stayUntil elapses.
       Render-IdleWhale $i ([string]$trip.stayAnim) $now $trip.stayAt $false "$($trip.stayLabel) · $title"
       return
     }
@@ -1320,9 +1390,12 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
           continue
         }
         if ($arrivedActivity -eq 'wander') {
-          if (-not (Start-IdleNextDecision $trip $now)) {
-            [void](Set-IdleWalkTo $trip ([string]$script:IdleNetwork.doorKey) 'leave' $now)
-          }
+          # Pause at the new scenic spot to look around before the next thought.
+          $lookRoll = Get-IdleRoll ([string]$trip.sessionId) ([int]$trip.serial) ([int]$trip.step) 'look'
+          $trip.step = [int]$trip.step + 1
+          $trip.mode = 'look'
+          $trip.stayAt = $trip.points[$trip.points.Count - 1]
+          $trip.lookUntil = $now + 700.0 + $lookRoll * 900.0
           continue
         }
         $script:IdleTrips.Remove($i)
@@ -1386,6 +1459,35 @@ function Update-QueueBadge {
   }
 }
 
+function Update-AmbientLife([double]$now) {
+  try {
+    if ($script:AmbientBubbleImg -and $script:AmbientFrames -and $script:AmbientFrames.ContainsKey('cooler_bubble')) {
+      $cf = @($script:AmbientFrames['cooler_bubble'])
+      $ci = [int]([Math]::Floor($now / 550.0)) % $cf.Count
+      $script:AmbientBubbleImg.Source = $cf[$ci]
+      $cx = 1088.0
+      $cy = 392.0 + [Math]::Sin($now / 780.0) * 5.0
+      [System.Windows.Controls.Canvas]::SetLeft($script:AmbientBubbleImg, (($cx - [double]$script:CropX) * [double]$script:S) - 7.0)
+      [System.Windows.Controls.Canvas]::SetTop($script:AmbientBubbleImg, (($cy - [double]$script:CropY) * [double]$script:S) - 7.0)
+      $script:AmbientBubbleImg.Opacity = 0.78
+    }
+    if ($script:AmbientDustImgs -and $script:AmbientFrames -and $script:AmbientFrames.ContainsKey('dust')) {
+      $df = @($script:AmbientFrames['dust'])
+      $bases = @(@{ x = 560.0; y = 318.0 }, @{ x = 760.0; y = 398.0 }, @{ x = 890.0; y = 505.0 })
+      for ($dq = 0; $dq -lt $script:AmbientDustImgs.Count; $dq++) {
+        $dimg = $script:AmbientDustImgs[$dq]
+        if (-not $dimg) { continue }
+        $dimg.Source = $df[[int]([Math]::Floor(($now / 650.0) + $dq)) % $df.Count]
+        $dpx = [double]$bases[$dq].x + [Math]::Sin($now / 5200.0 + $dq * 1.9) * 20.0
+        $dpy = [double]$bases[$dq].y + [Math]::Cos($now / 4100.0 + $dq * 1.3) * 12.0 - (($now / 9000.0 + $dq * 0.3) % 1.0) * 14.0
+        [System.Windows.Controls.Canvas]::SetLeft($dimg, (($dpx - [double]$script:CropX) * [double]$script:S) - 5.5)
+        [System.Windows.Controls.Canvas]::SetTop($dimg, (($dpy - [double]$script:CropY) * [double]$script:S) - 5.5)
+        $dimg.Opacity = 0.28 + 0.25 * [Math]::Abs([Math]::Sin($now / 2600.0 + $dq))
+      }
+    }
+  } catch { }
+}
+
 function Update-Simulation {
   param([double]$NowOverride = -1.0)
   $now = if ($NowOverride -ge 0.0) { $NowOverride } else { $script:Watch.Elapsed.TotalMilliseconds + $script:ClockOffsetMs }
@@ -1402,6 +1504,7 @@ function Update-Simulation {
   $script:SubBootstrapTick = -not $wasHydratedBefore
   $script:Hydrated = $true
   Update-QueueBadge
+  Update-AmbientLife $now
   $activeSetNow = @{}
   foreach ($aid in $script:ActiveIds) { $activeSetNow[[string]$aid] = $true }
 
@@ -1490,7 +1593,17 @@ function Update-Simulation {
     $item = $script:SessionById[$seat.id]
     $state = 'idle'
     if ($phase -ne 'linger' -and $item -and $item.state -ne 'idle') { $state = [string]$item.state }
-    if ($item -and $state -ne 'linger' -and (Test-IdleChatTargetSpeaking $i $now)) { $state = 'chat_respond' }
+    if ($item -and $state -ne 'linger' -and (Test-IdleChatTargetSpeaking $i $now)) {
+      $state = 'chat_respond'
+    } elseif ($item -and $state -eq 'idle') {
+      # While idling at the desk, occasionally yawn/stretch or sip a cup
+      # (v2.2 seated fidget frames, one-shot inside each 24s cycle).
+      $fidgetHash = Get-StringHashUInt32 ([string]$item.id)
+      $fidgetSeed = [double]($fidgetHash % [uint32]24000)
+      $fidgetPhase = ($now + $fidgetSeed) % 24000.0
+      if ($fidgetPhase -ge 6000.0 -and $fidgetPhase -lt 6960.0) { $state = 'idle_yawn' }
+      elseif ($fidgetPhase -ge 16000.0 -and $fidgetPhase -lt 16960.0) { $state = 'idle_sip' }
+    }
     Render-Seated $i $state $now $item
   }
 
@@ -2063,6 +2176,9 @@ $script:ChatTexts = @()
 $script:WhaleShadows = @()
 $script:SubShadows = @()
 $script:IdleEmotes = @()
+$script:ChatEmoteImgs = @()
+$script:AmbientDustImgs = @()
+$script:AmbientBubbleImg = $null
 $script:OverlayImgs = @()
 $script:BubbleImgs = @()
 $script:DotImgs = @()
@@ -2178,6 +2294,10 @@ try {
   $hatsPath = Join-Path $AssetsDir 'hats_spritesheet.png'
   $subPath = Join-Path $AssetsDir 'sub_whale_spritesheet.png'
   $idlePath = Join-Path $AssetsDir 'whale_idle_spritesheet.png'
+  $idleExtraPath = Join-Path $AssetsDir 'whale_idle_extra_spritesheet.png'
+  $fidgetExtraPath = Join-Path $AssetsDir 'whale_seated_fidget_spritesheet.png'
+  $effectsExtraPath = Join-Path $AssetsDir 'effects_extra_spritesheet.png'
+  $ambientExtraPath = Join-Path $AssetsDir 'office_ambient_extras.png'
   # Clone through a non-locking stream so hot-swapping pet assets never hits a file lock.
   $bgStream = New-Object System.IO.FileStream($bgPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
   try {
@@ -2194,6 +2314,10 @@ try {
   $hatsSheet = Load-Bitmap $hatsPath
   $subSheet = Load-Bitmap $subPath
   $idleSheet = Load-Bitmap $idlePath
+  $idleExtraSheet = Load-Bitmap $idleExtraPath
+  $fidgetExtraSheet = Load-Bitmap $fidgetExtraPath
+  $effectsExtraSheet = Load-Bitmap $effectsExtraPath
+  $ambientExtraSheet = Load-Bitmap $ambientExtraPath
   # Safe floor-only node network (offline A* on the office background mask)
   # so chained idle excursions never cut across desks or decorations.
   $script:IdleNetwork = $null
@@ -2262,12 +2386,35 @@ try {
     }
     $script:WhaleFrames[$name] = $frames
   }
+  # v2.2 expansion: seated yawn / sip / look-around frames from the fidget
+  # sheet; same 40x40 cell + pivot as the typing row, so hats copy its follow
+  # table and switch with zero positional jump.
+  foreach ($fidgetName in $script:SeatedFidgetAnims.Keys) {
+    $fidgetDef = $script:SeatedFidgetAnims[$fidgetName]
+    $fidgetFrames = @()
+    for ($f = 0; $f -lt $fidgetDef.frames; $f++) {
+      $fidgetFrames += New-Crop $fidgetExtraSheet ($f * 40) ($fidgetDef.row * 40) 40 40
+    }
+    $script:WhaleFrames[$fidgetName] = $fidgetFrames
+    $script:Animations[$fidgetName] = @{ row = $fidgetDef.row; frames = $fidgetDef.frames; fps = $fidgetDef.fps }
+    $script:HatOffsets[$fidgetName] = @($script:HatOffsets['typing'])
+    $script:HatFrameDeltas[$fidgetName] = @($script:HatFrameDeltas['typing'])
+  }
 
   $script:EffectFrames = @{
     alert_bubble = New-Crop $effectSheet 0 0 16 16
     unread_dot   = New-Crop $effectSheet 16 0 16 16
     slack_bubble = New-Crop $effectSheet 32 0 16 16
     music_note   = New-Crop $effectSheet 48 0 16 16
+  }
+  $script:EffectExtraFrames = @{}
+  $fxExtraNames = @('sweat_drop', 'ellipsis', 'heart', 'water_drop', 'angry_vein', 'question', 'exclaim', 'sparkle')
+  for ($fxIdx = 0; $fxIdx -lt $fxExtraNames.Count; $fxIdx++) {
+    $script:EffectExtraFrames[$fxExtraNames[$fxIdx]] = New-Crop $effectsExtraSheet ($fxIdx * 16) 0 16 16
+  }
+  $script:AmbientFrames = @{
+    cooler_bubble = @((New-Crop $ambientExtraSheet 0 0 16 16), (New-Crop $ambientExtraSheet 16 0 16 16))
+    dust = @((New-Crop $ambientExtraSheet 32 0 16 16), (New-Crop $ambientExtraSheet 48 0 16 16))
   }
 
   $script:OverlayFrames = @{}
@@ -2300,6 +2447,16 @@ try {
       $idleList += New-Crop $idleSheet ($f * 40) ($idleAnim.row * 40) 40 40
     }
     $script:IdleFrames[$idleName] = $idleList
+  }
+  # v2.2 expansion: idle action sheet 160x160 (4x4 cells, each 40x40).
+  foreach ($idleName in $script:IdleExtraAnims.Keys) {
+    $idleDef = $script:IdleExtraAnims[$idleName]
+    $idleList = @()
+    for ($f = 0; $f -lt $idleDef.frames; $f++) {
+      $idleList += New-Crop $idleExtraSheet ($f * 40) ($idleDef.row * 40) 40 40
+    }
+    $script:IdleFrames[$idleName] = $idleList
+    $script:IdleAnims[$idleName] = @{ row = $idleDef.row; frames = $idleDef.frames; fps = $idleDef.fps }
   }
 
   $whaleSize = 40.0 * $script:WhaleScale * $script:S
@@ -2554,6 +2711,44 @@ try {
     [void]$canvas.Children.Add($chatHost)
     $script:ChatBubbles += $chatHost
     $script:ChatTexts += $chatTb
+  }
+
+  # v2.2 extra effects: a tiny emotional icon beside each spoken chat line,
+  # plus ambient cooler bubbles and slow dust motes over the office.
+  $script:ChatEmoteImgs = @()
+  for ($emIdx = 0; $emIdx -lt 6; $emIdx++) {
+    $emImg = New-Object System.Windows.Controls.Image
+    $emImg.Width = 14.0
+    $emImg.Height = 14.0
+    $emImg.Stretch = [System.Windows.Media.Stretch]::Fill
+    $emImg.IsHitTestVisible = $false
+    $emImg.Visibility = [System.Windows.Visibility]::Collapsed
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($emImg, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    [System.Windows.Controls.Panel]::SetZIndex($emImg, 1590)
+    [void]$canvas.Children.Add($emImg)
+    $script:ChatEmoteImgs += $emImg
+  }
+  $ambientBubble = New-Object System.Windows.Controls.Image
+  $ambientBubble.Width = 14.0
+  $ambientBubble.Height = 14.0
+  $ambientBubble.Stretch = [System.Windows.Media.Stretch]::Fill
+  $ambientBubble.IsHitTestVisible = $false
+  [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($ambientBubble, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+  [System.Windows.Controls.Panel]::SetZIndex($ambientBubble, 3)
+  [void]$canvas.Children.Add($ambientBubble)
+  $script:AmbientBubbleImg = $ambientBubble
+  $script:AmbientDustImgs = @()
+  for ($dustIdx = 0; $dustIdx -lt 3; $dustIdx++) {
+    $dustImg = New-Object System.Windows.Controls.Image
+    $dustImg.Width = 11.0
+    $dustImg.Height = 11.0
+    $dustImg.Stretch = [System.Windows.Media.Stretch]::Fill
+    $dustImg.IsHitTestVisible = $false
+    $dustImg.Opacity = 0.5
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($dustImg, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    [System.Windows.Controls.Panel]::SetZIndex($dustImg, 4)
+    [void]$canvas.Children.Add($dustImg)
+    $script:AmbientDustImgs += $dustImg
   }
 
   $window.ContextMenu = $null

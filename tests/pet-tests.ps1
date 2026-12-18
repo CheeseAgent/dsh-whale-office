@@ -78,7 +78,9 @@ Test-Case 'pet script has valid BOM and syntax' {
 Test-Case 'v2.0 asset files and dimensions are intact' {
   $expect = @{
     'whale_spritesheet.png' = @(240, 240); 'empty_chair.png' = @(40, 40)
-    'hats_spritesheet.png' = @(320, 40); 'sub_whale_spritesheet.png' = @(112, 96); 'whale_idle_spritesheet.png' = @(160, 120)
+  'hats_spritesheet.png' = @(320, 40); 'sub_whale_spritesheet.png' = @(112, 96); 'whale_idle_spritesheet.png' = @(160, 120)
+  'whale_idle_extra_spritesheet.png' = @(160, 160); 'whale_seated_fidget_spritesheet.png' = @(160, 120)
+  'effects_extra_spritesheet.png' = @(128, 16); 'office_ambient_extras.png' = @(64, 16)
     'effects_spritesheet.png' = @(64, 16); 'screen_overlays.png' = @(320, 270); 'door_anim.png' = @(720, 320)
     'office_bg_cutout.png' = @(940, 688); 'office_bg_christmas_cutout.png' = @(940, 688)
     'office_bg_lunar_new_year_cutout.png' = @(940, 688); 'office_bg_halloween_cutout.png' = @(940, 688)
@@ -401,7 +403,7 @@ Test-Case 'v0.3.0 liveliness: energy/thirst drive choices, grounded shadows, nap
   $text = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
   foreach ($needle in @('function Set-IdleShadow', 'function Set-SubShadow', 'function Update-IdleEmote', 'function Hide-IdleEmote',
       'function Test-IdleChatTargetSpeaking', 'function Update-IdleNeeds', 'function Complete-IdleActivity',
-      'chat_respond = @{ anim = ''cooldown_play''', '咕噜咕噜', 'Update-IdleNeeds $trip $now',
+      'chat_respond = @{ anim = ''seated_look_around''', '咕噜咕噜', 'Update-IdleNeeds $trip $now',
       'Complete-IdleActivity $trip', 'state = ''chat_respond''', '$script:WhaleShadows', '$script:SubShadows', '$script:IdleEmotes',
       '$busyTargets.ContainsKey($seatIdx)', '$stackCount * 118.0')) {
     Assert-True ($text.Contains($needle)) "liveliness piece missing: $needle"
@@ -439,6 +441,50 @@ Test-Case 'v0.3.0 liveliness: energy/thirst drive choices, grounded shadows, nap
   Assert-True ([double]$tripNeeds.energy -ge 0.78 -and [double]$tripNeeds.energy -le 1.0) "napping should restore energy ($($tripNeeds.energy))"
   $tripNeeds.activity = 'chat'; $energyBeforeChat = [double]$tripNeeds.energy; Complete-IdleActivity $tripNeeds
   Assert-True ([double]$tripNeeds.energy -lt $energyBeforeChat) 'chatting should cost a tiny bit of energy'
+}
+
+Test-Case 'v2.2 expansion art: wake stretch, curious look, chat talk/listen, seated fidgets, extra emotes and ambient bubbles' {
+  $text = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
+  $idleExtra = Get-ScriptLiteral 'IdleExtraAnims'
+  Assert-Eq $idleExtra.Count 4 'idle extra rows'
+  foreach ($k in @('wake_stretch', 'chat_talk', 'chat_listen', 'curious_look')) {
+    Assert-True $idleExtra.ContainsKey($k) "missing idle extra anim $k"
+    Assert-Eq $idleExtra[$k].frames 4 "idle extra frames for $k"
+  }
+  $fidget = Get-ScriptLiteral 'SeatedFidgetAnims'
+  Assert-Eq $fidget.Count 3 'seated fidget rows'
+  foreach ($k in @('seated_yawn_stretch', 'seated_sip_cup', 'seated_look_around')) {
+    Assert-True $fidget.ContainsKey($k) "missing seated fidget anim $k"
+    Assert-Eq $fidget[$k].frames 4 "seated fidget frames for $k"
+  }
+  $sv = Get-ScriptLiteral 'StateVisuals'
+  Assert-Eq $sv['chat_respond'].anim 'seated_look_around' 'reply pose should use the new look-around row'
+  Assert-Eq $sv['idle_yawn'].anim 'seated_yawn_stretch' 'idle yawn state missing'
+  Assert-Eq $sv['idle_sip'].anim 'seated_sip_cup' 'idle sip state missing'
+  $labels = Get-ScriptLiteral 'StatusLabels'
+  Assert-Eq $labels['idle_yawn'] '打哈欠' 'idle yawn status label'
+  Assert-Eq $labels['idle_sip'] '喝口水' 'idle sip status label'
+  foreach ($needle in @(
+      'whale_idle_extra_spritesheet.png', 'whale_seated_fidget_spritesheet.png', 'effects_extra_spritesheet.png', 'office_ambient_extras.png',
+      '$script:IdleExtraAnims', '$script:SeatedFidgetAnims', '$script:IdleWakeMs', 'seated_look_around', 'seated_yawn_stretch', 'seated_sip_cup',
+      'function Update-AmbientLife', 'Update-AmbientLife $now', '$script:EffectExtraFrames', '$script:AmbientFrames',
+      '$script:ChatEmoteImgs', "angry_vein", "ellipsis", "heart", "sweat_drop", "question",
+      "'wake_stretch'", "'curious_look'", 'chat_talk', 'chat_listen', "trip.mode = 'look'", "trip.mode = 'wake'",
+      'idle_yawn', 'idle_sip', 'fidgetPhase', 'cooler_bubble', 'AmbientDustImgs')) {
+    Assert-True ($text.Contains($needle)) "v2.4 expansion integration missing: $needle"
+  }
+  # Holiday backgrounds v2.4 moved the tree/potted kumquat to the far-left
+  # corner, clearing the cooler corner; cutouts still use identical geometry.
+  foreach ($bgName in @('office_bg_christmas_cutout.png', 'office_bg_lunar_new_year_cutout.png')) {
+    $sz = Get-PngSize (Join-Path $petDir $bgName)
+    Assert-Eq "$($sz.Width)x$($sz.Height)" '940x688' "refreshed holiday cutout size $bgName"
+  }
+  $libPngs = @(Get-ChildItem -LiteralPath (Join-Path $petDir '..\lib\assets') -Filter '*.png' -File)
+  Assert-Eq $libPngs.Count 16 'lib/assets should expose 16 hashed PNGs'
+  Assert-True (@($libPngs | Where-Object { $_.Name -like 'whale_idle_extra_spritesheet-*' }).Count -eq 1) 'lib/assets missing idle extra sheet'
+  Assert-True (@($libPngs | Where-Object { $_.Name -like 'whale_seated_fidget_spritesheet-*' }).Count -eq 1) 'lib/assets missing seated fidget sheet'
+  Assert-True (@($libPngs | Where-Object { $_.Name -like 'effects_extra_spritesheet-*' }).Count -eq 1) 'lib/assets missing effects extra sheet'
+  Assert-True (@($libPngs | Where-Object { $_.Name -like 'office_ambient_extras-*' }).Count -eq 1) 'lib/assets missing ambient extras'
 }
 
 # ---------------------------------------------------------------------------
