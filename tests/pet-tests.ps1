@@ -487,6 +487,35 @@ Test-Case 'v2.2 expansion art: wake stretch, curious look, chat talk/listen, sea
   Assert-True (@($libPngs | Where-Object { $_.Name -like 'office_ambient_extras-*' }).Count -eq 1) 'lib/assets missing ambient extras'
 }
 
+Test-Case 'v0.4.1: hats follow off-duty whales, and idle departures open the sliding door near the doorway' {
+  $text = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
+  $idleHatOffsets = Get-ScriptLiteral 'IdleHatOffsets'
+  $idleHatDeltas = Get-ScriptLiteral 'IdleHatFrameDeltas'
+  foreach ($animName in @('walk_idle', 'drink_water', 'nap_lounge', 'wake_stretch', 'chat_talk', 'chat_listen', 'curious_look')) {
+    Assert-True ($idleHatOffsets.ContainsKey($animName)) "missing idle hat offset $animName"
+    Assert-True ($idleHatDeltas.ContainsKey($animName)) "missing idle hat deltas $animName"
+    Assert-Eq $idleHatOffsets[$animName].Count 2 "idle hat offset size $animName"
+    Assert-Eq $idleHatDeltas[$animName].Count 4 "idle hat delta count $animName"
+  }
+  $idleRender = Get-FunctionText 'Render-IdleWhale'
+  Assert-True ($idleRender.Contains('IdleHatOffsets[$animName]')) 'Render-IdleWhale must place the hat using idle offsets'
+  Assert-True ($idleRender.Contains('IdleHatFrameDeltas[$animName][$idx]')) 'Render-IdleWhale must follow the head per frame'
+  Assert-True ($idleRender.Contains('if ($flip) { $hatOffX = -$hatOffX }')) 'idle hat must mirror when walking left'
+  Assert-True ($idleRender.Contains('$hatY = $pos.y + $bob + $hatOffY')) 'walking hat must share the 2.4px walk bob'
+  Assert-True ($idleRender.Contains('$hatImg.Visibility = [System.Windows.Visibility]::Visible')) 'idle hat must be visible for hatted sessions'
+  $sneakRender = Get-FunctionText 'Render-SneakOutAt'
+  Assert-True ($sneakRender.Contains("HatOffsets['sneak_out']")) 'sneak-out should place the hat at the travel offset'
+  Assert-True ($sneakRender.Contains('$hatImg.Opacity = $opacity')) 'sneak-out hat should fade with the whale'
+  Assert-True ($sneakRender.Contains('$hatImg.Visibility = [System.Windows.Visibility]::Visible')) 'sneak-out hat must not be hidden'
+  $doorRender = Get-FunctionText 'Update-DoorAnimation'
+  Assert-True ($doorRender.Contains('$script:IdleTrips.Values')) 'door animation must watch idle excursions'
+  Assert-True ($doorRender.Contains("[string]`$trip.mode -ne 'leave'")) 'door should open only for idle leave trips'
+  Assert-True ($doorRender.Contains('-le 190.0')) 'door should start opening shortly before the doorway'
+  $idleTripRender = Get-FunctionText 'Update-IdleTrip'
+  Assert-True ($idleTripRender.Contains('$remainingPx -le 34.0')) 'departing whale should stay visible until the doorway'
+  Assert-True (-not $idleTripRender.Contains('($p -lt 0.8)')) 'old mid-office vanishing fade should be gone'
+}
+
 # ---------------------------------------------------------------------------
 # End-to-end pet renders (fixed test clock, temporary state files)
 # ---------------------------------------------------------------------------

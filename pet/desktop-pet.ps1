@@ -121,6 +121,27 @@ $script:SeatedFidgetAnims = @{
   seated_look_around  = @{ row = 2; frames = 4; fps = 3.0 }
 }
 $script:IdleWakeMs = 800.0
+# v0.4.1: hats now follow the off-duty whale through every idle pose. Offsets
+# are measured in native output pixels from the same (20,32) pivot as the
+# standing/lying whale head; per-frame deltas follow the bright-blue head bbox.
+$script:IdleHatOffsets = @{
+  walk_idle    = @(0, 14)
+  drink_water  = @(4, 14)
+  nap_lounge   = @(0, 18)
+  wake_stretch = @(0, 18)
+  chat_talk    = @(0, 14)
+  chat_listen  = @(0, 14)
+  curious_look = @(-4, 14)
+}
+$script:IdleHatFrameDeltas = @{
+  walk_idle    = @(@{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = -1.0 }, @{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = -1.0 })
+  drink_water  = @(@{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = -1.0 }, @{ x = 0.0; y = 0.0 })
+  nap_lounge   = @(@{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = 0.0 })
+  wake_stretch = @(@{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = -1.0 }, @{ x = 0.0; y = -4.0 }, @{ x = 0.0; y = -3.0 })
+  chat_talk    = @(@{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = 1.0 }, @{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = 0.0 })
+  chat_listen  = @(@{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = 0.0 }, @{ x = 0.0; y = 1.0 }, @{ x = 0.0; y = 0.0 })
+  curious_look = @(@{ x = 0.0; y = 0.0 }, @{ x = 1.0; y = 0.0 }, @{ x = 2.0; y = 0.0 }, @{ x = 1.0; y = 0.0 })
+}
 $script:IdleWalkSpeed = 115.0
 $script:IdleLeaveSpeed = 150.0
 $script:IdleReturnSpeed = 170.0
@@ -612,6 +633,18 @@ function Update-DoorAnimation([double]$now) {
   foreach ($s in $script:Seats) {
     if ($s -and ($s.phase -eq 'in' -or $s.phase -eq 'out')) { $traveling = $true; break }
   }
+  # Idle whales leave through the same sliding door: start sliding it open
+  # once a departing excursion is within ~190 native px of the doorway.
+  if (-not $traveling) {
+    foreach ($trip in @($script:IdleTrips.Values)) {
+      if (-not $trip -or [string]$trip.mode -ne 'leave') { continue }
+      $total = [double]$trip.total
+      $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
+      $duration = [double]$trip.duration
+      $p = if ($duration -gt 0) { [Math]::Min(1.0, $elapsed / $duration) } else { 1.0 }
+      if (($total - $p * $total) -le 190.0) { $traveling = $true; break }
+    }
+  }
   if (-not $traveling) {
     foreach ($subSlot in $script:SubSlots.Values) {
       if ($subSlot -and ($subSlot.phase -eq 'enter' -or $subSlot.phase -eq 'exit')) { $traveling = $true; break }
@@ -824,7 +857,35 @@ function Render-IdleWhale([int]$i, [string]$animName, [double]$now, $pos, [bool]
   [System.Windows.Controls.Panel]::SetZIndex($img, [int][Math]::Round($pos.y))
   Set-IdleShadow $i $pos 24.0 5.5 0.95
   $script:ChairImgs[$i].Visibility = [System.Windows.Visibility]::Visible
-  $script:HatImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $hatImg = $script:HatImgs[$i]
+  $seatNow = $script:Seats[$i]
+  $hatSessionId = ''
+  if ($seatNow) { $hatSessionId = [string]$seatNow.id }
+  if (-not $hatSessionId -and $script:IdleTrips[$i]) { $hatSessionId = [string]$script:IdleTrips[$i].sessionId }
+  if ($hatSessionId) {
+    $hatIdx = Get-HatIndex $hatSessionId
+    if ($hatIdx -lt $script:HatFrames.Count) {
+      $hatImg.Source = $script:HatFrames[$hatIdx]
+      $hatImg.Visibility = [System.Windows.Visibility]::Visible
+      $hatImg.Opacity = 1.0
+      $hatImg.RenderTransform = $img.RenderTransform
+      $hatOff = $script:IdleHatOffsets[$animName]
+      $hatDelta = $script:IdleHatFrameDeltas[$animName][$idx]
+      $hatOffX = [double]$hatOff[0] + [double]$hatDelta.x * $script:WhaleScale
+      $hatOffY = [double]$hatOff[1] + [double]$hatDelta.y * $script:WhaleScale
+      if ($flip) { $hatOffX = -$hatOffX }
+      $hatX = $pos.x + $hatOffX
+      $hatY = $pos.y + $bob + $hatOffY
+      $hatLeft = (($hatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
+      $hatTop = (($hatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+      Set-ImagePosition $hatImg $hatLeft $hatTop
+      [System.Windows.Controls.Panel]::SetZIndex($hatImg, [int][Math]::Round($pos.y))
+    } else {
+      $hatImg.Visibility = [System.Windows.Visibility]::Collapsed
+    }
+  } else {
+    $hatImg.Visibility = [System.Windows.Visibility]::Collapsed
+  }
   $script:OverlayImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:BubbleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:DotImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
@@ -848,7 +909,32 @@ function Render-SneakOutAt([int]$i, [double]$now, $pos, [bool]$flip, [string]$ti
   [System.Windows.Controls.Panel]::SetZIndex($img, [int][Math]::Round($pos.y))
   Set-IdleShadow $i $pos 30.0 6.2 ([Math]::Max(0.0, $opacity * 0.95))
   $script:ChairImgs[$i].Visibility = [System.Windows.Visibility]::Visible
-  $script:HatImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
+  $hatImg = $script:HatImgs[$i]
+  $seatNow = $script:Seats[$i]
+  if ($seatNow) {
+    $hatIdx = Get-HatIndex ([string]$seatNow.id)
+    if ($hatIdx -lt $script:HatFrames.Count) {
+      $hatImg.Source = $script:HatFrames[$hatIdx]
+      $hatImg.Visibility = [System.Windows.Visibility]::Visible
+      $hatImg.Opacity = $opacity
+      $hatImg.RenderTransform = $img.RenderTransform
+      $hatOff = $script:HatOffsets['sneak_out']
+      $hatDelta = $script:HatFrameDeltas['sneak_out'][$idx]
+      $hatOffX = [double]$hatOff[0] + [double]$hatDelta.x * $script:WhaleScale
+      $hatOffY = [double]$hatOff[1] + [double]$hatDelta.y * $script:WhaleScale
+      if ($flip) { $hatOffX = -$hatOffX }
+      $hatX = $pos.x + $hatOffX
+      $hatY = $pos.y + $hatOffY
+      $hatLeft = (($hatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
+      $hatTop = (($hatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+      Set-ImagePosition $hatImg $hatLeft $hatTop
+      [System.Windows.Controls.Panel]::SetZIndex($hatImg, [int][Math]::Round($pos.y))
+    } else {
+      $hatImg.Visibility = [System.Windows.Visibility]::Collapsed
+    }
+  } else {
+    $hatImg.Visibility = [System.Windows.Visibility]::Collapsed
+  }
   $script:OverlayImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:BubbleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:DotImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
@@ -1019,7 +1105,7 @@ function Start-IdleNextDecision($trip, [double]$now) {
   if (-not $net) { return $false }
   Update-IdleNeeds $trip $now
   if (($now - [double]$trip.tripStartAt) -ge [double]$trip.budgetMs) {
-    Write-PetLog "idle budget spent -> heading out seat=$($trip.sessionId) personality=$($trip.personality) elapsedMs=$([int]($now - [double]$trip.tripStartAt))"
+    Write-PetLog "idle budget spent -> heading out seat=$($trip.sessionId) personality=$($trip.personality) elapsedMs=$([int]($now - [double]$trip.tripStartAt)) nowMs=$([int]$now)"
     return (Set-IdleWalkTo $trip ([string]$net.doorKey) 'leave' $now)
   }
   $activity = Select-IdleActivity $trip
@@ -1379,7 +1465,7 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
         $arrivedActivity = [string]$trip.activity
         $trip.node = [string]$trip.destNode
         if ($trip.mode -eq 'leave') {
-          Write-PetLog "idle whale left office seat=$i id=$($seat.id) personality=$($trip.personality)"
+          Write-PetLog "idle whale left office seat=$i id=$($seat.id) personality=$($trip.personality) nowMs=$([int]$now)"
           $script:IdleTrips.Remove($i)
           $script:Seats[$i] = $null
           Hide-Seat $i
@@ -1406,7 +1492,10 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
       $pos = Get-PointAlong $trip.points ([double]$trip.total) $p
       $flip = Test-MovesLeft $trip.points ([double]$trip.total) $p
       if ($trip.mode -eq 'leave') {
-        $opacity = if ($p -lt 0.8) { 1.0 } else { [Math]::Max(0.0, (1.0 - $p) / 0.2) }
+        # Stay fully visible until the whale is right at the doorway, then
+        # fade over the last 34 native px instead of vanishing mid-office.
+        $remainingPx = [double]$trip.total * (1.0 - $p)
+        $opacity = if ($remainingPx -le 34.0) { [Math]::Max(0.0, $remainingPx / 34.0) } else { 1.0 }
         Render-SneakOutAt $i $now $pos $flip "悄悄溜走中 · $title" $opacity
         return
       }
@@ -1859,6 +1948,7 @@ function Render-Travel([int]$i, $pos, [string]$animName, [double]$now, [bool]$fl
     if ($hatIdx -lt $script:HatFrames.Count) {
       $hatImg.Source = $script:HatFrames[$hatIdx]
       $hatImg.Visibility = [System.Windows.Visibility]::Visible
+      $hatImg.Opacity = 1.0
       $hatImg.RenderTransform = $img.RenderTransform
       $hatOff = $script:HatOffsets[$animName]
       $hatDelta = $script:HatFrameDeltas[$animName][$idx]
@@ -1920,6 +2010,7 @@ function Render-Seated([int]$i, [string]$state, [double]$now, $item) {
     if ($hatIdx -lt $script:HatFrames.Count) {
       $hatImg.Source = $script:HatFrames[$hatIdx]
       $hatImg.Visibility = [System.Windows.Visibility]::Visible
+      $hatImg.Opacity = 1.0
       $hatImg.RenderTransform = [System.Windows.Media.Transform]::Identity
       $hatOff = $script:HatOffsets[$animName]
       $hatDelta = $script:HatFrameDeltas[$animName][$idx]
