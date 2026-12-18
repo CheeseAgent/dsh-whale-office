@@ -313,6 +313,11 @@ Test-Case 'v0.1.7: single-star theme menu, tray reopen entry, shortest-floor idl
   Assert-True (Test-Path -LiteralPath (Join-Path $petDir 'whale-tray.ico')) 'tray icon asset missing'
   Assert-True ($text -match 'returnSamples') 'idle return samples not wired'
   Assert-True ($text -match 'function Get-RouteForwardSegment') 'along-route partial segment helper missing'
+  Assert-True (Test-Path -LiteralPath (Join-Path $petDir 'menu-template.xaml')) 'compact menu template missing'
+  $menuXaml = Get-Content -Raw -LiteralPath (Join-Path $petDir 'menu-template.xaml') -Encoding UTF8
+  Assert-True ($menuXaml -match 'PART_Popup' -and $menuXaml -match 'ContentSource="Header"') 'menu template must keep header + submenu popup'
+  Assert-True ($text -match '\$menuTheme\.Template = \$script:MenuTemplate') 'theme submenu header not using compact template'
+  Assert-True ($text -match '\$themeItem\.Template = \$script:MenuTemplate') 'theme items not using compact template'
   $routesPath = Join-Path $petDir 'idle_routes.json'
   $doc = Get-Content -Raw -LiteralPath $routesPath -Encoding UTF8 | ConvertFrom-Json
   foreach ($pr in $doc.stations.PSObject.Properties) {

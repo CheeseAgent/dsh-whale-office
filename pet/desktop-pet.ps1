@@ -1620,6 +1620,18 @@ try {
     }
   } catch { Write-PetLog "pixel font unavailable: $($_.Exception.Message)" }
 
+  # Compact MenuItem template: no icon/check gutter on the left. The default
+  # Aero2 template reserves an icon column even when IsCheckable is false.
+  $script:MenuTemplate = $null
+  try {
+    $menuTemplatePath = Join-Path $AssetsDir 'menu-template.xaml'
+    if (Test-Path -LiteralPath $menuTemplatePath) {
+      $menuTemplateXaml = Get-Content -Raw -LiteralPath $menuTemplatePath -Encoding UTF8
+      $script:MenuTemplate = [System.Windows.Markup.XamlReader]::Parse($menuTemplateXaml)
+      Write-PetLog 'compact menu template ready'
+    }
+  } catch { Write-PetLog "menu template unavailable: $($_.Exception.Message)" }
+
   $script:ThemeChoice = 'auto'
   try {
     if (Test-Path -LiteralPath $script:ThemePrefFile) {
@@ -1917,6 +1929,7 @@ try {
   $menuTheme = New-Object System.Windows.Controls.MenuItem
   $menuTheme.Header = '主题'
   if ($script:UiFont) { $menuTheme.FontFamily = $script:UiFont }
+  if ($script:MenuTemplate) { $menuTheme.Template = $script:MenuTemplate }
   $script:ThemeMenuEntries = @()
   # NOTE: never name this loop variable $themeChoice: PowerShell variable names
   # are case-insensitive, so it would alias $script:ThemeChoice and make every
@@ -1924,6 +1937,7 @@ try {
   foreach ($choiceKey in @('auto', 'default', 'christmas', 'lunar_new_year', 'halloween')) {
     $themeItem = New-Object System.Windows.Controls.MenuItem
     if ($script:UiFont) { $themeItem.FontFamily = $script:UiFont }
+    if ($script:MenuTemplate) { $themeItem.Template = $script:MenuTemplate }
     $themeLabel = [string]$script:ThemeLabels[$choiceKey]
     $themeMark = if ($choiceKey -eq $script:ThemeChoice) { '* ' } else { '  ' }
     $themeItem.Header = $themeMark + $themeLabel
@@ -1939,10 +1953,12 @@ try {
   [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
   $menuBack = New-Object System.Windows.Controls.MenuItem
   if ($script:UiFont) { $menuBack.FontFamily = $script:UiFont }
+  if ($script:MenuTemplate) { $menuBack.Template = $script:MenuTemplate }
   $menuBack.Header = '回到右下角'
   $menuBack.Add_Click({ Reset-PetPosition })
   $menuQuit = New-Object System.Windows.Controls.MenuItem
   if ($script:UiFont) { $menuQuit.FontFamily = $script:UiFont }
+  if ($script:MenuTemplate) { $menuQuit.Template = $script:MenuTemplate }
   $menuQuit.Header = '收起桌宠（托盘）'
   $menuQuit.Add_Click({ Hide-PetToTray })
   [void]$menu.Items.Add($menuBack)
