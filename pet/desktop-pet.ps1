@@ -127,8 +127,12 @@ $script:IdleWakeMs = 800.0
 $script:IdleHatOffsets = @{
   walk_idle    = @(0, 14)
   drink_water  = @(4, 14)
-  nap_lounge   = @(0, 18)
-  wake_stretch = @(0, 18)
+  # Lying/sleeping frames have the blue head top at source y=22 (nap) and
+  # y=21 (wake frame 0), much lower than the standing/travel pose (y=18).
+  # The old 18 offset copied from sneak_out left an ~9-13px air gap above the
+  # sleeper; 30 / 27 drop the hat's bottom brim onto the actual head.
+  nap_lounge   = @(0, 30)
+  wake_stretch = @(0, 27)
   chat_talk    = @(0, 14)
   chat_listen  = @(0, 14)
   curious_look = @(-4, 14)

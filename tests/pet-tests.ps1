@@ -497,6 +497,8 @@ Test-Case 'v0.4.1: hats follow off-duty whales, and idle departures open the sli
     Assert-Eq $idleHatOffsets[$animName].Count 2 "idle hat offset size $animName"
     Assert-Eq $idleHatDeltas[$animName].Count 4 "idle hat delta count $animName"
   }
+  Assert-Eq $idleHatOffsets['nap_lounge'][1] 30 'sleeping hat must sit on the low lying head (no floating gap)'
+  Assert-Eq $idleHatOffsets['wake_stretch'][1] 27 'wake frame-0 hat must sit on the low waking head'
   $idleRender = Get-FunctionText 'Render-IdleWhale'
   Assert-True ($idleRender.Contains('IdleHatOffsets[$animName]')) 'Render-IdleWhale must place the hat using idle offsets'
   Assert-True ($idleRender.Contains('IdleHatFrameDeltas[$animName][$idx]')) 'Render-IdleWhale must follow the head per frame'
