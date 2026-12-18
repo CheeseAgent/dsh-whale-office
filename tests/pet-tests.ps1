@@ -213,10 +213,10 @@ Test-Case 'v2.1 idle personalities cover 4 types and idle animations/POIs are co
     $p = Get-IdlePersonality $sid
     $seen[$p] = $true
   }
-  Assert-True ($seen.ContainsKey('wander')) 'wander personality missing'
-  Assert-True ($seen.ContainsKey('drink_water')) 'drink_water personality missing'
-  Assert-True ($seen.ContainsKey('nap_lounge')) 'nap_lounge personality missing'
-  Assert-True ($seen.ContainsKey('leave_door')) 'leave_door personality missing'
+  Assert-True ($seen.ContainsKey('explorer')) 'explorer personality missing'
+  Assert-True ($seen.ContainsKey('hydrator')) 'hydrator personality missing'
+  Assert-True ($seen.ContainsKey('sleeper')) 'sleeper personality missing'
+  Assert-True ($seen.ContainsKey('homebody')) 'homebody personality missing'
   $ia = Get-ScriptLiteral 'IdleAnims'
   Assert-Eq $ia['walk_idle'].row 0 'walk_idle row'
   Assert-Eq $ia['drink_water'].row 1 'drink_water row'
@@ -224,18 +224,29 @@ Test-Case 'v2.1 idle personalities cover 4 types and idle animations/POIs are co
   Assert-True ((Get-ScriptLiteral 'WanderWaypoints').Count -ge 6) 'wander waypoints'
   Assert-True ((Get-ScriptLiteral 'NapSpots').Count -ge 3) 'nap spots'
   $wc = Get-ScriptLiteral 'WaterCoolerStand'
-  Assert-Eq "$($wc.x),$($wc.y)" '1032,488' 'water cooler stand'
+  Assert-Eq "$($wc.x),$($wc.y)" '1071,511' 'water cooler stand (front of cooler, on floor below holiday tree)'
   $routesFile = Join-Path $petDir 'idle_routes.json'
   Assert-True (Test-Path -LiteralPath $routesFile) 'idle_routes.json missing'
   $routesDoc = Get-Content -Raw -LiteralPath $routesFile -Encoding UTF8 | ConvertFrom-Json
-  $props = @($routesDoc.stations.PSObject.Properties)
-  Assert-Eq $props.Count 6 'routes for all six seats'
-  foreach ($pr in $props) {
-    $st = $pr.Value
-    Assert-True (@($st.wander).Count -gt 10) "station $($pr.Name) wander route too short"
-    Assert-True (@($st.drink_water).Count -ge 2) "station $($pr.Name) drink route missing"
-    Assert-Eq (@($st.nap).Count) 3 "station $($pr.Name) needs three nap routes"
-    Assert-Eq (@($st.nap | Where-Object { @($_).Count -ge 2 }).Count) 3 "station $($pr.Name) empty nap route"
+  Assert-Eq $routesDoc.version '3.3' 'idle network version'
+  Assert-Eq (@($routesDoc.nodes.PSObject.Properties)).Count 27 'idle network node count'
+  $nodeNames = @($routesDoc.nodes.PSObject.Properties.Name)
+  foreach ($nk in @('s0','s1','s2','s3','s4','s5','water','nap0','nap1','nap2','loop0','loop1','loop9','door','visit0','visit1','visit2','visit3','visit4','visit5')) {
+    Assert-True ($nodeNames -contains $nk) "missing idle network node $nk"
+  }
+  Assert-Eq (@($routesDoc.loopKeys)).Count 10 'wander loop node keys'
+  Assert-Eq (@($routesDoc.napKeys)).Count 3 'nap node keys'
+  Assert-Eq "$(@($routesDoc.nodes.water)[0]),$(@($routesDoc.nodes.water)[1])" '1071,511' 'water node coordinates'
+  Assert-Eq "$(@($routesDoc.nodes.visit5)[0]),$(@($routesDoc.nodes.visit5)[1])" '587,631' 'visit5 stands beside desk 5'
+  foreach ($fromProp in $routesDoc.routes.PSObject.Properties) {
+    $destNames = @($fromProp.Value.PSObject.Properties.Name)
+    Assert-Eq $destNames.Count 27 "node $($fromProp.Name) should connect all 27 nodes"
+    foreach ($toKey in $nodeNames) { Assert-True ($destNames -contains $toKey) "route missing $($fromProp.Name) -> $toKey" }
+    foreach ($toProp in $fromProp.Value.PSObject.Properties) {
+      $rPath = @($toProp.Value); Assert-True ($rPath.Count -ge 1) "empty route $($fromProp.Name) -> $($toProp.Name)"
+      $endPt = @($rPath[$rPath.Count - 1]); $wantPt = @($routesDoc.nodes.($toProp.Name))
+      Assert-True ([Math]::Abs([double]$endPt[0] - [double]$wantPt[0]) -le 2 -and [Math]::Abs([double]$endPt[1] - [double]$wantPt[1]) -le 2) "route $($fromProp.Name) -> $($toProp.Name) does not end at target node"
+    }
   }
   $fontFile = Join-Path $petDir 'fonts\fusion-pixel-12px-proportional-sc.ttf'
   Assert-True (Test-Path -LiteralPath $fontFile) 'bundled pixel font missing'
@@ -247,8 +258,9 @@ Test-Case 'v2.1 idle personalities cover 4 types and idle animations/POIs are co
   Assert-True ($petText -match 'Fusion Pixel 12px Proportional zh_hans') 'pixel font family not referenced'
   Assert-True ($petText -match 'function Set-PetTooltip') 'pixel-font tooltip helper missing'
   Assert-True ($petText -match '\$menu\.FontFamily = \$script:UiFont') 'context menu pixel font not applied'
-  Assert-True ($petText -match 'function Get-RouteBackFromDistance') 'safe return-route helper missing'
-  Assert-True ($petText -match 'IdleRoutes\.ContainsKey\(\$i\)') 'idle routes not used by trips'
+  Assert-True ($petText -match 'function Get-IdleRoll') 'personality-weighted idle roll helper missing'
+  Assert-True ($petText -match 'function Start-IdleNextDecision') 'chained idle decisions missing'
+  Assert-True ($petText -match 'IdleNetwork') 'idle network not used by trips'
 }
 
 Test-Case 'v2.1 eviction priority: away > cooldown linger > slacking; running seats are never evicted' {
@@ -311,27 +323,77 @@ Test-Case 'v0.1.7: single-star theme menu, tray reopen entry, shortest-floor idl
   Assert-True ($text -match 'function Hide-PetToTray' -and $text -match 'function Show-PetFromTray') 'tray show/hide functions missing'
   Assert-True ($text -match 'function Remove-TrayIcon') 'tray cleanup missing'
   Assert-True (Test-Path -LiteralPath (Join-Path $petDir 'whale-tray.ico')) 'tray icon asset missing'
-  Assert-True ($text -match 'returnSamples') 'idle return samples not wired'
   Assert-True ($text -match 'function Get-RouteForwardSegment') 'along-route partial segment helper missing'
+  Assert-True ($text -match 'function Start-IdleReturn') 'idle return function missing'
+  Assert-True ($text -notmatch 'returnSamples') 'old reverse-route samples should be gone'
+  Assert-True ($text -match '\$routeA = Get-IdleRoutePoints \$startNode \$goal') 'return should compare back-to-start network route'
+  Assert-True ($text -match '\$routeB = Get-IdleRoutePoints \$destNode \$goal') 'return should compare forward-to-destination network route'
   Assert-True (Test-Path -LiteralPath (Join-Path $petDir 'menu-template.xaml')) 'compact menu template missing'
   $menuXaml = Get-Content -Raw -LiteralPath (Join-Path $petDir 'menu-template.xaml') -Encoding UTF8
   Assert-True ($menuXaml -match 'PART_Popup' -and $menuXaml -match 'ContentSource="Header"') 'menu template must keep header + submenu popup'
+  Assert-True ($menuXaml -match '<Border x:Name="RootBorder"[^>]*BorderThickness="0"') 'menu row border should not draw a stray line'
+  Assert-True (Test-Path -LiteralPath (Join-Path $petDir 'context-menu-template.xaml')) 'flat context menu template missing'
+  $ctxXaml = Get-Content -Raw -LiteralPath (Join-Path $petDir 'context-menu-template.xaml') -Encoding UTF8
+  Assert-True ($ctxXaml -match '<ItemsPresenter' -and $ctxXaml -notmatch 'Separator') 'context template should be a bare ItemsPresenter'
+  Assert-True ($text -match 'flat context menu template ready') 'context template not loaded'
+  Assert-True ($text -match '\$menu\.Template = \$script:ContextMenuTemplate') 'context menu not using flat template'
+  Assert-True ($text -notmatch 'System\.Windows\.Controls\.Separator') 'default separator should be removed from the menu'
   Assert-True ($text -match '\$menuTheme\.Template = \$script:MenuTemplate') 'theme submenu header not using compact template'
   Assert-True ($text -match '\$themeItem\.Template = \$script:MenuTemplate') 'theme items not using compact template'
-  $routesPath = Join-Path $petDir 'idle_routes.json'
-  $doc = Get-Content -Raw -LiteralPath $routesPath -Encoding UTF8 | ConvertFrom-Json
-  foreach ($pr in $doc.stations.PSObject.Properties) {
-    $st = $pr.Value
-    Assert-True (@($st.wanderReturn).Count -gt 10) "station $($pr.Name) wander shortcuts missing"
-    Assert-True (@($st.drinkReturn).Count -ge 2) "station $($pr.Name) drink shortcuts missing"
-    Assert-Eq (@($st.napReturn).Count) 3 "station $($pr.Name) nap shortcut lists"
-    foreach ($smp in @($st.wanderReturn)) {
-      $path = @($smp.path)
-      Assert-True ($path.Count -ge 2) 'shortcut path too short'
-      $end = $path[$path.Count - 1]
-      $seat = @($st.seat)
-      Assert-True ([Math]::Abs([double]$end[0] - [double]$seat[0]) -le 2 -and [Math]::Abs([double]$end[1] - [double]$seat[1]) -le 2) 'shortcut does not end at own seat'
+}
+
+Test-Case 'v0.3.0: personality-weighted chained idle loops, finite patience and coworker chat bubbles' {
+  $text = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
+  foreach ($fn in @('Get-IdleRoll', 'Select-IdleActivity', 'Get-IdleWanderNode', 'Set-IdleWalkTo', 'Enter-IdleStay', 'Start-IdleNextDecision', 'Update-IdleChatBubble', 'Hide-IdleChatBubble')) {
+    Assert-True ($text -match ('function ' + $fn)) "idle function $fn missing"
+  }
+  Assert-True ($text -match 'weights = @\{ wander = 0\.52; drink_water = 0\.17; nap_lounge = 0\.12; chat = 0\.19 \}') 'explorer weights missing chat'
+  Assert-True ($text -match 'weights = @\{ wander = 0\.28; drink_water = 0\.44; nap_lounge = 0\.10; chat = 0\.18 \}') 'hydrator weights missing'
+  Assert-True ($text -match 'weights = @\{ wander = 0\.22; drink_water = 0\.20; nap_lounge = 0\.44; chat = 0\.14 \}') 'sleeper weights missing'
+  Assert-True ($text -match 'weights = @\{ wander = 0\.28; drink_water = 0\.24; nap_lounge = 0\.32; chat = 0\.16 \}') 'homebody weights missing'
+  Assert-True ($text -match '你在干嘛呢？' -and $text -match '忙着呢，别吵' -and $text -match '等会吃啥？') 'chat lines missing'
+  Assert-True ($text -match 'Set-IdleWalkTo \$trip \(\[string\]\$net\.doorKey\) ''leave'' \$now') 'budget leave routing missing'
+  Assert-True ($text -match '\$trip\.budgetMs' -and $text -match '\$trip\.tripStartAt') 'finite idle budget missing'
+  Assert-True ($text -match 'visit\$targetSeatIdx' -or $text -match 'visit\$targetSeat') 'chat should walk to a visitor spot beside the target desk'
+  Assert-True ($text -match 'SetZIndex\(\$chatHost, 1600\)') 'chat bubble layer missing'
+  Assert-True ($text -match 'M 0,0 L 5,6 L 10,0 Z') 'chat bubble pointing tail missing'
+  Assert-True ($text -match '\$chatHost\.Children\.Add\(\$chatTail\)') 'chat bubble tail not attached under the bubble'
+  Assert-True ($text -match 'chatTargetSeat' -and $text -match 'Update-IdleChatBubble') 'chat tracking missing'
+
+  # Deterministic, session-bound weighted rolls: every personality can do all
+  # four things, but its favourite dominates over 120 serials.
+  Invoke-Expression ((Get-FunctionText 'Get-StringHashUInt32') + "`n" + (Get-FunctionText 'Get-IdleRoll') + "`n" + (Get-FunctionText 'Select-IdleActivity'))
+  $script:IdlePersonas = Get-ScriptLiteral 'IdlePersonas'
+  foreach ($personaKey in @('explorer', 'hydrator', 'sleeper', 'homebody')) {
+    $counts = @{ wander = 0; drink_water = 0; nap_lounge = 0; chat = 0 }
+    for ($serial = 1; $serial -le 120; $serial++) {
+      $trip = @{ sessionId = ('session-test-' + $personaKey); personality = $personaKey; serial = $serial; step = 0; lastActivity = '' }
+      $act = Select-IdleActivity $trip
+      $counts[$act] = [int]$counts[$act] + 1
     }
+    $summary = ($counts | ConvertTo-Json -Compress)
+    Assert-True ($counts.wander -gt 15 -and $counts.drink_water -gt 8 -and $counts.nap_lounge -gt 5 -and $counts.chat -gt 5) "all activities should appear for $personaKey ($summary)"
+    if ($personaKey -eq 'explorer') { Assert-True ($counts.wander -gt $counts.chat) "explorer should prefer wandering ($summary)" }
+    if ($personaKey -eq 'hydrator') { Assert-True ($counts.drink_water -gt $counts.wander) "hydrator should prefer drinking ($summary)" }
+    if ($personaKey -eq 'sleeper') { Assert-True ($counts.nap_lounge -gt $counts.wander) "sleeper should prefer napping ($summary)" }
+  }
+  # Different trip serials give different pseudo-random sequences for the same
+  # session; the same id+serial is reproducible (not time-dependent).
+  $seqA = @(); $seqB = @(); $seqC = @()
+  for ($k = 0; $k -lt 12; $k++) {
+    $tA = @{ sessionId = 'session-seq'; personality = 'hydrator'; serial = 1; step = $k; lastActivity = '' }; $seqA += (Select-IdleActivity $tA)
+    $tB = @{ sessionId = 'session-seq'; personality = 'hydrator'; serial = 2; step = $k; lastActivity = '' }; $seqB += (Select-IdleActivity $tB)
+    $tC = @{ sessionId = 'session-seq'; personality = 'hydrator'; serial = 1; step = $k; lastActivity = '' }; $seqC += (Select-IdleActivity $tC)
+  }
+  Assert-Eq ($seqA -join ',') ($seqC -join ',') 'same id+serial+step should reproduce the same choice'
+  Assert-True (($seqA -join ',') -ne ($seqB -join ',')) 'a new trip serial should vary the pseudo-random sequence'
+  # Drinking/napping/chatting never immediately repeats while alternatives exist.
+  $tripRepeat = @{ sessionId = 'session-repeat'; personality = 'hydrator'; serial = 9; step = 0; lastActivity = 'drink_water' }
+  for ($k = 0; $k -lt 40; $k++) {
+    $prevActivity = [string]$tripRepeat.lastActivity
+    $act = Select-IdleActivity $tripRepeat
+    if ($prevActivity -ne 'wander') { Assert-True ($act -ne $prevActivity) "non-wander activity repeated immediately: $prevActivity" }
+    $tripRepeat.lastActivity = $act
   }
 }
 

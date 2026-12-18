@@ -323,7 +323,7 @@ test('pet script: UTF-8 BOM preserved and v2.1 sub-whale lifecycle constants exi
   assert.match(text, /exit_run\s+= @\{ row = 3; col_start = 0; frames = 4; fps = 8\.0 \}/);
 });
 
-test('v2.1 aux: pixel font (OFL) and safe idle routes are shipped', () => {
+test('v3.0 aux: pixel font (OFL) and floor-safe idle network with chat spots are shipped', () => {
   const ttf = path.join(ROOT, 'pet/fonts/fusion-pixel-12px-proportional-sc.ttf');
   assert.ok(fs.existsSync(ttf), 'pixel font missing');
   const fb = fs.readFileSync(ttf);
@@ -331,11 +331,20 @@ test('v2.1 aux: pixel font (OFL) and safe idle routes are shipped', () => {
   assert.equal(fb.subarray(0, 4).toString('hex'), '00010000');
   assert.ok(fs.existsSync(path.join(ROOT, 'pet/fonts/OFL-Fusion-Pixel.txt')));
   const routes = JSON.parse(fs.readFileSync(path.join(ROOT, 'pet/idle_routes.json'), 'utf8'));
-  assert.deepEqual(Object.keys(routes.stations).sort(), ['0', '1', '2', '3', '4', '5']);
-  for (const st of Object.values(routes.stations)) {
-    assert.ok(st.wander.length > 10);
-    assert.ok(st.drink_water.length >= 2);
-    assert.equal(st.nap.length, 3);
-    for (const n of st.nap) assert.ok(n.length >= 2);
+  assert.equal(routes.version, '3.3');
+  const nodeKeys = Object.keys(routes.nodes).sort();
+  assert.equal(nodeKeys.length, 27);
+  for (const k of ['water', 'door', 'visit0', 'visit1', 'visit2', 'visit3', 'visit4', 'visit5', 'loop0', 'loop9', 'nap2', 's5']) assert.ok(routes.nodes[k], 'missing ' + k);
+  assert.deepEqual(routes.nodes.water, [1071, 511]);
+  assert.deepEqual(routes.nodes.visit5, [587, 631]);
+  assert.equal(routes.loopKeys.length, 10);
+  assert.deepEqual(routes.napKeys, ['nap0', 'nap1', 'nap2']);
+  for (const from of nodeKeys) {
+    assert.deepEqual(Object.keys(routes.routes[from]).sort(), nodeKeys, 'route map incomplete for ' + from);
+    for (const to of nodeKeys) {
+      const p = routes.routes[from][to];
+      assert.ok(Array.isArray(p) && p.length >= 1, `empty route ${from}->${to}`);
+      assert.deepEqual(p[p.length - 1], routes.nodes[to], `route ${from}->${to} endpoint`);
+    }
   }
 });

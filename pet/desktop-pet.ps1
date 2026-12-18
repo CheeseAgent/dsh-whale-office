@@ -9,7 +9,8 @@
   [switch]$DebugTravel,
   [double]$DebugLeaveAtMs = -1.0,
   [double]$DebugNowMs = -1.0,
-  [double]$DebugIdleAfterMs = -1.0
+[double]$DebugIdleAfterMs = -1.0,
+[string]$DebugIdleWorkingIds = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -98,20 +99,74 @@ $script:SubFloorOffsets = @(
   @{ x = 40.0; y = 42.0 }
 )
 
-# v2.1 off-duty whale (whale_idle_spritesheet.png): after the 20s cooldown an
-# idle whale follows its hashed personality: wander / drink_water / nap_lounge
-# / leave_door. It keeps its desk reservation while away and walks back on new work.
+# v3.0 off-duty whale (whale_idle_spritesheet.png): after the 20s cooldown an
+# idle whale follows a session-bound personality and chains weighted-random
+# wander / drink / nap episodes on a floor-only node network, then eventually
+# walks out of the door if no new work arrives. It keeps its desk reservation
+# while away and takes the shortest safe route back when new work appears.
 $script:IdleAnims = @{
   walk_idle  = @{ row = 0; frames = 4; fps = 6.0 }
   drink_water = @{ row = 1; frames = 4; fps = 4.0 }
   nap_lounge = @{ row = 2; frames = 4; fps = 3.0 }
 }
 $script:IdleWalkSpeed = 115.0
+$script:IdleLeaveSpeed = 150.0
 $script:IdleReturnSpeed = 170.0
-$script:WaterCoolerStand = @{ x = 1032.0; y = 488.0 }
+$script:IdlePersonas = @{
+  explorer = @{
+    label = '闲不住'
+    weights = @{ wander = 0.52; drink_water = 0.17; nap_lounge = 0.12; chat = 0.19 }
+    budgetMinMs = 65000.0; budgetMaxMs = 115000.0
+    drinkMsMin = 2600.0; drinkMsMax = 5600.0; napMsMin = 6000.0; napMsMax = 11000.0
+  }
+  hydrator = @{
+    label = '水搭子'
+    weights = @{ wander = 0.28; drink_water = 0.44; nap_lounge = 0.10; chat = 0.18 }
+    budgetMinMs = 55000.0; budgetMaxMs = 95000.0
+    drinkMsMin = 3800.0; drinkMsMax = 7800.0; napMsMin = 6500.0; napMsMax = 11000.0
+  }
+  sleeper = @{
+    label = '瞌睡虫'
+    weights = @{ wander = 0.22; drink_water = 0.20; nap_lounge = 0.44; chat = 0.14 }
+    budgetMinMs = 60000.0; budgetMaxMs = 105000.0
+    drinkMsMin = 2600.0; drinkMsMax = 5200.0; napMsMin = 10000.0; napMsMax = 18000.0
+  }
+  homebody = @{
+    label = '恋家鲸'
+    weights = @{ wander = 0.28; drink_water = 0.24; nap_lounge = 0.32; chat = 0.16 }
+    budgetMinMs = 40000.0; budgetMaxMs = 70000.0
+    drinkMsMin = 3000.0; drinkMsMax = 6000.0; napMsMin = 8000.0; napMsMax = 14000.0
+  }
+}
+$script:IdleChatLineMs = 1700.0
+$script:IdleChatScripts = @(
+  ,@(
+    @{ who = 'visitor'; text = '你在干嘛呢？' },
+    @{ who = 'target'; text = '忙着呢，别吵' },
+    @{ who = 'visitor'; text = '等会吃啥？' },
+    @{ who = 'target'; text = '等忙完再说' }
+  )
+  ,@(
+    @{ who = 'visitor'; text = '摸鱼呢？' },
+    @{ who = 'target'; text = '活还没干完' },
+    @{ who = 'visitor'; text = '中午吃啥？' },
+    @{ who = 'target'; text = '你先想' }
+  )
+  ,@(
+    @{ who = 'visitor'; text = '忙不忙呀？' },
+    @{ who = 'target'; text = '忙，赶进度' },
+    @{ who = 'visitor'; text = '等会喝奶茶吗？' },
+    @{ who = 'target'; text = '再说吧' }
+  )
+)
+# v0.2.0: stand right in front of the water cooler, connected by a hand-checked
+# floor corridor below the holiday tree/pumpkin so the whale no longer drinks
+# at the desk corner or inside the tree.
+$script:WaterCoolerStand = @{ x = 1071.0; y = 511.0 }
 $script:WanderWaypoints = @(
-  @{ x = 520.0; y = 405.0 }, @{ x = 665.0; y = 465.0 }, @{ x = 820.0; y = 515.0 }
-  @{ x = 965.0; y = 510.0 }, @{ x = 785.0; y = 555.0 }, @{ x = 600.0; y = 485.0 }
+  @{ x = 575.0; y = 388.0 }, @{ x = 700.0; y = 450.0 }, @{ x = 820.0; y = 515.0 }
+  @{ x = 930.0; y = 550.0 }, @{ x = 720.0; y = 620.0 }, @{ x = 520.0; y = 610.0 }
+  @{ x = 450.0; y = 560.0 }
 )
 $script:NapSpots = @(
   @{ x = 965.0; y = 530.0 }, @{ x = 575.0; y = 388.0 }, @{ x = 850.0; y = 540.0 }
@@ -580,7 +635,7 @@ function Get-StringHashUInt32([string]$text) {
 }
 
 function Get-IdlePersonality([string]$id) {
-  $names = @('wander', 'drink_water', 'nap_lounge', 'leave_door')
+  $names = @('explorer', 'hydrator', 'sleeper', 'homebody')
   $index = [int]((Get-StringHashUInt32 ($id + ':personality')) % 4)
   return $names[$index]
 }
@@ -710,46 +765,225 @@ function Render-SneakOutAt([int]$i, [double]$now, $pos, [bool]$flip, [string]$ti
   Hide-Subwhales $i
 }
 
+function Get-IdleRoll([string]$id, [int]$serial, [int]$step, [string]$salt) {
+  $u = Get-StringHashUInt32 ("$id|idle|$serial|$step|$salt")
+  return ([double]$u / 4294967296.0)
+}
+
+function Get-IdleRoutePoints([string]$fromKey, [string]$toKey) {
+  if (-not $script:IdleNetwork) { return $null }
+  $fromMap = $script:IdleNetwork.routes[$fromKey]
+  if (-not $fromMap) { return $null }
+  $pts = $fromMap[$toKey]
+  if (-not $pts -or @($pts).Count -lt 1) { return $null }
+  return ,$pts
+}
+
+function Get-IdleNodePoint([string]$key) {
+  if ($script:IdleNetwork -and $script:IdleNetwork.nodes.ContainsKey($key)) {
+    $node = $script:IdleNetwork.nodes[$key]
+    return @{ x = [double]$node.x; y = [double]$node.y }
+  }
+  return $null
+}
+
+function Join-IdleSegments($first, $second, [bool]$skipFirst = $false) {
+  $out = @()
+  foreach ($pt in @($first)) { if ($pt) { $out += $pt } }
+  $startAt = if ($skipFirst) { 1 } else { 0 }
+  if ($second) {
+    $arr = @($second)
+    for ($j = $startAt; $j -lt $arr.Count; $j++) { if ($arr[$j]) { $out += $arr[$j] } }
+  }
+  return ,$out
+}
+
+function Select-IdleActivity($trip) {
+  $persona = $script:IdlePersonas[[string]$trip.personality]
+  $activityKeys = @('wander', 'drink_water', 'nap_lounge', 'chat')
+  $last = [string]$trip.lastActivity
+  $eligible = @()
+  $total = 0.0
+  foreach ($activityKey in $activityKeys) {
+    # No immediate repeat of drinking or napping; wandering may continue to
+    # another scenic node. Weights are renormalised over the eligible choices.
+    if ($activityKey -ne 'wander' -and $activityKey -eq $last) { continue }
+    $weight = [double]$persona.weights[$activityKey]
+    if ($weight -gt 0.0) { $eligible += $activityKey; $eligible += $weight; $total += $weight }
+  }
+  $roll = Get-IdleRoll ([string]$trip.sessionId) ([int]$trip.serial) ([int]$trip.step) 'activity'
+  $trip.step = [int]$trip.step + 1
+  $acc = 0.0
+  for ($j = 0; $j -lt $eligible.Count; $j += 2) {
+    $acc += [double]$eligible[$j + 1]
+    if ($roll -lt ($acc / $total) -or $j -ge ($eligible.Count - 2)) { return [string]$eligible[$j] }
+  }
+  return [string]$eligible[0]
+}
+
+function Get-IdleWanderNode($trip) {
+  $loopKeys = @($script:IdleNetwork.loopKeys)
+  if ($loopKeys.Count -eq 0) { return $null }
+  $roll = Get-IdleRoll ([string]$trip.sessionId) ([int]$trip.serial) ([int]$trip.step) 'wander_node'
+  $idx = [int]([Math]::Floor($roll * $loopKeys.Count)) % $loopKeys.Count
+  $nodeKey = [string]$loopKeys[$idx]
+  if ($nodeKey -eq [string]$trip.node) {
+    $idx = ($idx + 1) % $loopKeys.Count
+    $nodeKey = [string]$loopKeys[$idx]
+  }
+  $trip.step = [int]$trip.step + 1
+  return $nodeKey
+}
+
+function Set-IdleWalkTo($trip, [string]$destKey, [string]$activity, [double]$now) {
+  $routePoints = Get-IdleRoutePoints ([string]$trip.node) $destKey
+  if (-not $routePoints -or @($routePoints).Count -lt 1) { return $false }
+  $routeTotal = Get-PathTotal $routePoints
+  $speed = if ($activity -eq 'leave') { [double]$script:IdleLeaveSpeed } else { [double]$script:IdleWalkSpeed }
+  $trip.mode = if ($activity -eq 'leave') { 'leave' } else { 'walk' }
+  $trip.activity = $activity
+  $trip.destNode = $destKey
+  $trip.points = $routePoints
+  $trip.total = $routeTotal
+  $trip.startedAt = $now
+  $trip.duration = [Math]::Max(90.0, ($routeTotal / $speed) * 1000.0)
+  return $true
+}
+
+function Enter-IdleStay($trip, [string]$activity, [double]$now) {
+  if ($activity -eq 'chat') {
+    $trip.mode = 'stay'
+    $trip.stayAnim = 'walk_idle'
+    $trip.stayLabel = '闲聊中'
+    $trip.stayAt = $trip.points[$trip.points.Count - 1]
+    $chatScript = @($script:IdleChatScripts[([int]$trip.chatScriptIndex % $script:IdleChatScripts.Count)])
+    $trip.chatLineCount = $chatScript.Count
+    $trip.chatStartAt = $now
+    $trip.chatLineIdx = -1
+    $trip.stayUntil = $now + [double]$trip.chatLineCount * [double]$script:IdleChatLineMs
+    Write-PetLog "idle chat start visitor=$($trip.sessionId) targetSeat=$($trip.chatTargetSeat) script=$($trip.chatScriptIndex) nowMs=$([int]$now)"
+    return
+  }
+  $persona = $script:IdlePersonas[[string]$trip.personality]
+  $roll = Get-IdleRoll ([string]$trip.sessionId) ([int]$trip.serial) ([int]$trip.step) ('stay_' + $activity)
+  $trip.step = [int]$trip.step + 1
+  if ($activity -eq 'drink_water') {
+    $trip.mode = 'stay'
+    $trip.stayAnim = 'drink_water'
+    $trip.stayLabel = '接水中'
+    $stayMin = [double]$persona.drinkMsMin
+    $stayMax = [double]$persona.drinkMsMax
+  } else {
+    $trip.mode = 'stay'
+    $trip.stayAnim = 'nap_lounge'
+    $trip.stayLabel = '打盹中'
+    $stayMin = [double]$persona.napMsMin
+    $stayMax = [double]$persona.napMsMax
+  }
+  $trip.stayAt = $trip.points[$trip.points.Count - 1]
+  $trip.stayUntil = $now + $stayMin + $roll * ($stayMax - $stayMin)
+  Write-PetLog "idle stay activity=$activity visitor=$($trip.sessionId) nowMs=$([int]$now) untilMs=$([int]$trip.stayUntil)"
+}
+
+function Start-IdleNextDecision($trip, [double]$now) {
+  $net = $script:IdleNetwork
+  if (-not $net) { return $false }
+  if (($now - [double]$trip.tripStartAt) -ge [double]$trip.budgetMs) {
+    Write-PetLog "idle budget spent -> heading out seat=$($trip.sessionId) personality=$($trip.personality) elapsedMs=$([int]($now - [double]$trip.tripStartAt))"
+    return (Set-IdleWalkTo $trip ([string]$net.doorKey) 'leave' $now)
+  }
+  $activity = Select-IdleActivity $trip
+  $destKey = $null
+  if ($activity -eq 'wander') {
+    $destKey = Get-IdleWanderNode $trip
+  } elseif ($activity -eq 'drink_water') {
+    $destKey = [string]$net.waterKey
+  } elseif ($activity -eq 'chat') {
+    # Visit another whale that is currently working at its desk. If nobody is
+    # working (or the target just left), fall back to a scenic stroll.
+    $targets = @()
+    for ($seatIdx = 0; $seatIdx -lt 6; $seatIdx++) {
+      if ($seatIdx -eq [int]$trip.seatIndex) { continue }
+      $targetSeat = $script:Seats[$seatIdx]
+      if (-not $targetSeat -or $targetSeat.phase -ne 'at') { continue }
+      if ([string]$targetSeat.id -eq [string]$trip.sessionId) { continue }
+      $targetItem = $script:SessionById[[string]$targetSeat.id]
+      if (-not $targetItem) { continue }
+      if (-not (Test-WorkingState ([string]$targetItem.state))) { continue }
+      $targets += $seatIdx
+    }
+    if ($targets.Count -gt 0) {
+      $targetRoll = Get-IdleRoll ([string]$trip.sessionId) ([int]$trip.serial) ([int]$trip.step) 'chat_target'
+      $trip.step = [int]$trip.step + 1
+      $targetSeatIdx = [int]$targets[[int]([Math]::Floor($targetRoll * $targets.Count)) % $targets.Count]
+      $scriptRoll = Get-IdleRoll ([string]$trip.sessionId) ([int]$trip.serial) ([int]$trip.step) 'chat_script'
+      $trip.step = [int]$trip.step + 1
+      $trip.chatTargetSeat = $targetSeatIdx
+      $trip.chatScriptIndex = [int]([Math]::Floor($scriptRoll * $script:IdleChatScripts.Count)) % $script:IdleChatScripts.Count
+      $destKey = "visit$targetSeatIdx"
+    } else {
+      $activity = 'wander'
+      $destKey = Get-IdleWanderNode $trip
+    }
+  } else {
+    $napKeys = @($net.napKeys)
+    $roll = Get-IdleRoll ([string]$trip.sessionId) ([int]$trip.serial) ([int]$trip.step) 'nap_node'
+    $trip.step = [int]$trip.step + 1
+    $nidx = [int]([Math]::Floor($roll * $napKeys.Count)) % $napKeys.Count
+    $destKey = [string]$napKeys[$nidx]
+    if ($destKey -eq [string]$trip.node) {
+      $nidx = ($nidx + 1) % $napKeys.Count
+      $destKey = [string]$napKeys[$nidx]
+    }
+  }
+  if (-not $destKey) { return $false }
+  if (Set-IdleWalkTo $trip $destKey $activity $now) {
+    $trip.lastActivity = $activity
+    if ($activity -eq 'chat') {
+      Write-PetLog "idle chat target seat=$($trip.chatTargetSeat) visitor=$($trip.sessionId) script=$($trip.chatScriptIndex)"
+    }
+    return $true
+  }
+  return $false
+}
+
 function Get-IdleTripCurrentPos([int]$i, [double]$now) {
   $trip = $script:IdleTrips[$i]
   if (-not $trip) { return $null }
   if ($trip.mode -eq 'stay') { return $trip.stayAt }
+  if (-not $trip.points -or @($trip.points).Count -lt 1) { return $null }
+  $total = [double]$trip.total
   $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
-  if ($trip.mode -eq 'wander') {
-    $total = [double]$trip.total
-    if ($total -le 0) { return $trip.points[0] }
-    $dist = $elapsed / 1000.0 * $script:IdleWalkSpeed
-    return (Get-PointAlong $trip.points $total (($dist / $total) % 1.0))
-  }
   $duration = [double]$trip.duration
   $p = if ($duration -gt 0) { [Math]::Min(1.0, $elapsed / $duration) } else { 1.0 }
-  return (Get-PointAlong $trip.points ([double]$trip.total) $p)
+  return (Get-PointAlong $trip.points $total $p)
 }
 
 function Start-IdleTrip([int]$i, $seat, [double]$now) {
-  $personality = Get-IdlePersonality ([string]$seat.id)
-  if ($personality -eq 'leave_door') { return $false }
-  if (-not $script:IdleRoutes.ContainsKey($i)) { return $false }
-  $routes = $script:IdleRoutes[$i]
-  if ($personality -eq 'wander') {
-    $points = ConvertTo-RoutePoints $routes.wander
-    if ($points.Count -lt 2) { return $false }
-    $total = Get-PathTotal $points
-    $trip = @{ mode = 'wander'; startedAt = $now; points = $points; total = $total; loop = $true; returnSamples = $routes.wanderReturn }
-  } elseif ($personality -eq 'drink_water') {
-    $points = ConvertTo-RoutePoints $routes.drink_water
-    $total = Get-PathTotal $points
-    $trip = @{ mode = 'walk'; startedAt = $now; points = $points; total = $total; duration = [Math]::Max(100.0, ($total / $script:IdleWalkSpeed) * 1000.0); stayAnim = 'drink_water'; stayLabel = '接水中'; stayAt = $points[$points.Count - 1]; returnSamples = $routes.drinkReturn }
-  } else {
-    $napRaw = @($routes.nap)
-    $idx = [int]((Get-StringHashUInt32 ([string]$seat.id + ':nap')) % $napRaw.Count)
-    $points = ConvertTo-RoutePoints $napRaw[$idx]
-    $total = Get-PathTotal $points
-    $napReturns = @($routes.napReturn)
-    $trip = @{ mode = 'walk'; startedAt = $now; points = $points; total = $total; duration = [Math]::Max(100.0, ($total / $script:IdleWalkSpeed) * 1000.0); stayAnim = 'nap_lounge'; stayLabel = '打盹中'; stayAt = $points[$points.Count - 1]; returnSamples = $napReturns[$idx] }
+  if (-not $script:IdleNetwork) { return $false }
+  $sid = [string]$seat.id
+  $personality = Get-IdlePersonality $sid
+  $persona = $script:IdlePersonas[$personality]
+  if (-not $persona) { return $false }
+  $serial = 0
+  if ($script:IdleTripSerials.ContainsKey($sid)) { $serial = [int]$script:IdleTripSerials[$sid] }
+  $serial++
+  $script:IdleTripSerials[$sid] = $serial
+  $roll = Get-IdleRoll $sid $serial 0 'budget'
+  $budgetMin = [double]$persona.budgetMinMs
+  $budget = $budgetMin + $roll * ([double]$persona.budgetMaxMs - $budgetMin)
+  $trip = @{
+    sessionId = $sid; personality = $personality; serial = $serial; step = 0
+    seatIndex = $i; chatTargetSeat = -1; chatScriptIndex = 0; chatLineCount = 0; chatStartAt = 0.0
+    tripStartAt = $now; startedAt = $now; budgetMs = $budget
+    node = ("s$i"); destNode = ''; activity = ''; lastActivity = ''
+    points = @(); total = 0.0; duration = 1.0
+    mode = 'idle'; stayAnim = ''; stayLabel = ''; stayAt = $null; stayUntil = 0.0
   }
+  if (-not (Start-IdleNextDecision $trip $now)) { return $false }
   $script:IdleTrips[$i] = $trip
   $seat.phase = 'away'
+  Write-PetLog "idle trip start seat=$i id=$sid personality=$personality serial=$serial budgetMs=$([int]$budget)"
   return $true
 }
 
@@ -757,61 +991,46 @@ function Start-IdleReturn([int]$i, $seat, [double]$now) {
   $trip = $script:IdleTrips[$i]
   if (-not $trip) { return }
   if ($trip.mode -eq 'return') { return }
+  Hide-IdleChatBubble $i
+  $goal = "s$i"
   $points = $trip.points
   $total = [double]$trip.total
   $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
-  $dist = 0.0
-  if ($trip.mode -eq 'wander') {
-    if ($total -gt 0) { $dist = ($elapsed / 1000.0 * $script:IdleWalkSpeed) % $total }
-  } elseif ($trip.mode -eq 'stay') {
-    $dist = $total
-  } else {
-    $duration = [double]$trip.duration
-    $p = if ($duration -gt 0) { [Math]::Min(1.0, $elapsed / $duration) } else { 1.0 }
-    $dist = $p * $total
+  $duration = [double]$trip.duration
+  $p = if ($duration -gt 0) { [Math]::Min(1.0, $elapsed / $duration) } else { 1.0 }
+  $dist = $p * $total
+  $startNode = [string]$trip.node
+  $destNode = [string]$trip.destNode
+  $candidates = @()
+  $routeA = Get-IdleRoutePoints $startNode $goal
+  if ($routeA -and @($routeA).Count -ge 1) {
+    # Back along the current leg to its start node, then the shortest network
+    # route home. This also covers an interrupted 'leave' leg.
+    $segA = Get-RouteForwardSegment $points $total 0.0 $dist
+    $revA = @()
+    if ($segA) { $arrA = @($segA); for ($k = $arrA.Count - 1; $k -ge 0; $k--) { $revA += $arrA[$k] } }
+    $fullA = Join-IdleSegments $revA $routeA $true
+    $candidates += @{ pts = $fullA; len = (Get-PathTotal $fullA) }
   }
-  # v0.1.7: use the nearest precomputed route sample and its shortest safe
-  # shortcut back to this desk (A* on the floor mask), instead of retracing
-  # the whole sightseeing loop. The short along-route hop to the sample is
-  # still floor-safe.
-  $samples = $trip.returnSamples
-  if ($samples -and @($samples).Count -gt 0) {
-    $best = $null; $bestDiff = [double]::MaxValue
-    foreach ($smp in @($samples)) {
-      $sd = [double]$smp.d
-      $diff = [Math]::Abs($sd - $dist)
-      if ($diff -lt $bestDiff) { $bestDiff = $diff; $best = $smp }
-    }
-    if ($best) {
-      $sd = [double]$best.d
-      $seg = $null
-      if ($sd -ge $dist) {
-        $seg = Get-RouteForwardSegment $points $total $dist $sd
-      } else {
-        $forward = Get-RouteForwardSegment $points $total $sd $dist
-        $rev = @()
-        if ($forward) { for ($k = @($forward).Count - 1; $k -ge 0; $k--) { $rev += @($forward)[$k] } }
-        $seg = $rev
-      }
-      $shortcut = ConvertTo-RoutePoints $best.path
-      $back = @()
-      if ($seg) { foreach ($p in @($seg)) { if ($p) { $back += $p } } }
-      for ($k = 1; $k -lt $shortcut.Count; $k++) { $back += $shortcut[$k] }
-      if ($back.Count -ge 2) {
-        $trip.mode = 'return'
-        $trip.points = $back
-        $trip.total = Get-PathTotal $back
-        $trip.startedAt = $now
-        $trip.duration = [Math]::Max(150.0, ([double]$trip.total / $script:IdleReturnSpeed) * 1000.0)
-        $seat.phase = 'return'
-        return
-      }
-    }
+  $routeB = Get-IdleRoutePoints $destNode $goal
+  if ($routeB -and @($routeB).Count -ge 1) {
+    # Or finish the current leg to its destination node, then network home.
+    $segB = Get-RouteForwardSegment $points $total $dist $total
+    $fullB = Join-IdleSegments $segB $routeB $true
+    $candidates += @{ pts = $fullB; len = (Get-PathTotal $fullB) }
   }
-  # Fallback for older route files without shortcuts: reverse traveled path.
-  $back = Get-RouteBackFromDistance $points $total $dist
-  if (-not $back -or $back.Count -lt 2) { $back = @($points[$points.Count - 1], $points[0]) }
+  if ($candidates.Count -eq 0) { return }
+  $best = $candidates[0]
+  foreach ($cand in $candidates) { if ([double]$cand.len -lt [double]$best.len) { $best = $cand } }
+  $back = $best.pts
+  if (-not $back -or @($back).Count -lt 2) {
+    $curPos = Get-IdleTripCurrentPos $i $now
+    $seatPoint = Get-IdleNodePoint $goal
+    if (-not $curPos -or -not $seatPoint) { return }
+    $back = @($curPos, $seatPoint)
+  }
   $trip.mode = 'return'
+  $trip.activity = 'return'
   $trip.points = $back
   $trip.total = Get-PathTotal $back
   $trip.startedAt = $now
@@ -819,51 +1038,154 @@ function Start-IdleReturn([int]$i, $seat, [double]$now) {
   $seat.phase = 'return'
 }
 
+function Hide-IdleChatBubble([int]$i) {
+  try {
+    if ($script:ChatBubbles -and $script:ChatBubbles.Count -gt $i -and $script:ChatBubbles[$i]) {
+      $script:ChatBubbles[$i].Visibility = [System.Windows.Visibility]::Collapsed
+    }
+  } catch { }
+}
+
+function Update-IdleChatBubble([int]$i, $trip, [double]$now) {
+  if (-not $script:ChatBubbles -or $script:ChatBubbles.Count -le $i) { return }
+  $bubble = $script:ChatBubbles[$i]
+  $chatText = $script:ChatTexts[$i]
+  if (-not $bubble -or -not $chatText) { return }
+  $chatScript = @($script:IdleChatScripts[([int]$trip.chatScriptIndex % $script:IdleChatScripts.Count)])
+  $lineIdx = [int]([Math]::Floor(($now - [double]$trip.chatStartAt) / [double]$script:IdleChatLineMs))
+  if ($lineIdx -lt 0) { $lineIdx = 0 }
+  if ($lineIdx -ge $chatScript.Count) { $lineIdx = $chatScript.Count - 1 }
+  $line = $chatScript[$lineIdx]
+  $lineText = [string]$line.text
+  if ([string]$chatText.Text -ne $lineText) { $chatText.Text = $lineText }
+  $bubble.Visibility = [System.Windows.Visibility]::Visible
+  $targetIdx = [int]$trip.chatTargetSeat
+  $targetStation = $script:Stations[$targetIdx]
+  if ([string]$line.who -eq 'target') {
+    $anchorX = [double]$targetStation.seatX
+    $anchorY = [double]$targetStation.seatY - 142.0
+  } else {
+    $anchorX = [double]$trip.stayAt.x
+    $anchorY = [double]$trip.stayAt.y - 68.0
+  }
+  $bw = [double]$bubble.Width
+  try { $bubble.Measure((New-Object System.Windows.Size($bw, 1000.0))) } catch { }
+  $bh = if ($bubble.DesiredSize.Height -gt 0) { [double]$bubble.DesiredSize.Height } else { 22.0 }
+  $left = (($anchorX - [double]$script:CropX) * [double]$script:S) - $bw / 2.0
+  $maxLeft = [double]$script:W - $bw - 4.0
+  if ($left -lt 4.0) { $left = 4.0 }
+  if ($left -gt $maxLeft) { $left = $maxLeft }
+  $top = (($anchorY - [double]$script:CropY) * [double]$script:S) - $bh
+  $maxTop = [double]$script:H - $bh - 4.0
+  if ($top -lt 4.0) { $top = 4.0 }
+  if ($top -gt $maxTop) { $top = $maxTop }
+  [System.Windows.Controls.Canvas]::SetLeft($bubble, $left)
+  [System.Windows.Controls.Canvas]::SetTop($bubble, $top)
+}
+
 function Update-IdleTrip([int]$i, $seat, [double]$now) {
   $trip = $script:IdleTrips[$i]
   if (-not $trip) { return }
   $item = $script:SessionById[$seat.id]
   $title = if ($item -and $item.title) { [string]$item.title } else { '未命名会话' }
-  if ($trip.mode -eq 'stay') {
-    Render-IdleWhale $i ([string]$trip.stayAnim) $now $trip.stayAt $false "$($trip.stayLabel) · $title"
-    return
-  }
-  $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
-  if ($trip.mode -eq 'wander') {
-    $total = [double]$trip.total
-    if ($total -le 0) { return }
-    $dist = $elapsed / 1000.0 * $script:IdleWalkSpeed
-    $prog = ($dist / $total) % 1.0
-    $pos = Get-PointAlong $trip.points $total $prog
-    $flip = Test-MovesLeft $trip.points $total $prog
-    Render-IdleWhale $i 'walk_idle' $now $pos $flip "闲逛中 · $title"
-    return
-  }
-  $duration = [double]$trip.duration
-  $p = if ($duration -gt 0) { [Math]::Min(1.0, $elapsed / $duration) } else { 1.0 }
-  if ($trip.mode -eq 'walk') {
-    $pos = Get-PointAlong $trip.points ([double]$trip.total) $p
-    $flip = Test-MovesLeft $trip.points ([double]$trip.total) $p
-    Render-IdleWhale $i 'walk_idle' $now $pos $flip "$($trip.stayLabel) · $title"
-    if ($p -ge 1.0) { $trip.mode = 'stay'; $trip.stayAt = $trip.points[$trip.points.Count - 1] }
-    return
-  }
-  if ($trip.mode -eq 'return') {
-    if ($p -ge 1.0) {
-      $script:IdleTrips.Remove($i)
-      $seat.phase = 'at'
-      $script:Seats[$i].phase = 'at'
+  $guard = 0
+  while ($guard -lt 6) {
+    $guard++
+    if ($trip.mode -eq 'return') {
+      $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
+      $p = if ([double]$trip.duration -gt 0) { [Math]::Min(1.0, $elapsed / [double]$trip.duration) } else { 1.0 }
+      if ($p -ge 1.0) {
+        $script:IdleTrips.Remove($i)
+        $seat.phase = 'at'
+        $script:Seats[$i].phase = 'at'
+        return
+      }
+      $pos = Get-PointAlong $trip.points ([double]$trip.total) $p
+      $flip = Test-MovesLeft $trip.points ([double]$trip.total) $p
+      Render-IdleWhale $i 'walk_idle' $now $pos $flip "回工位 · $title"
       return
     }
-    $pos = Get-PointAlong $trip.points ([double]$trip.total) $p
-    $flip = Test-MovesLeft $trip.points ([double]$trip.total) $p
-    Render-IdleWhale $i 'walk_idle' $now $pos $flip "回工位 · $title"
+    if ($trip.mode -eq 'stay') {
+      if ($now -ge [double]$trip.stayUntil) {
+        if ($trip.activity -eq 'chat') {
+          Hide-IdleChatBubble $i
+          Write-PetLog "idle chat finished visitor=$($trip.sessionId)"
+        }
+        if (-not (Start-IdleNextDecision $trip $now)) {
+          [void](Set-IdleWalkTo $trip ([string]$script:IdleNetwork.doorKey) 'leave' $now)
+        }
+        continue
+      }
+      if ($trip.activity -eq 'chat') {
+        # The coworker may have left their desk or started working on a new
+        # task; stop chatting early if the listener is no longer there/working.
+        $targetIdx = [int]$trip.chatTargetSeat
+        $targetSeat = if ($targetIdx -ge 0 -and $targetIdx -lt 6) { $script:Seats[$targetIdx] } else { $null }
+        $targetItem = if ($targetSeat) { $script:SessionById[[string]$targetSeat.id] } else { $null }
+        $stillListening = ($targetSeat -and $targetSeat.phase -eq 'at' -and $targetItem -and (Test-WorkingState ([string]$targetItem.state)))
+        if (-not $stillListening) {
+          Hide-IdleChatBubble $i
+          if (-not (Start-IdleNextDecision $trip $now)) {
+            [void](Set-IdleWalkTo $trip ([string]$script:IdleNetwork.doorKey) 'leave' $now)
+          }
+          continue
+        }
+        Update-IdleChatBubble $i $trip $now
+        $targetStation = $script:Stations[$targetIdx]
+        $chatFlip = ([double]$targetStation.seatX -lt [double]$trip.stayAt.x)
+        Render-IdleWhale $i 'walk_idle' $now $trip.stayAt $chatFlip "$($trip.stayLabel) · $title"
+        return
+      }
+      Render-IdleWhale $i ([string]$trip.stayAnim) $now $trip.stayAt $false "$($trip.stayLabel) · $title"
+      return
+    }
+    if ($trip.mode -eq 'walk' -or $trip.mode -eq 'leave') {
+      $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
+      $p = if ([double]$trip.duration -gt 0) { [Math]::Min(1.0, $elapsed / [double]$trip.duration) } else { 1.0 }
+      if ($p -ge 1.0) {
+        $arrivedActivity = [string]$trip.activity
+        $trip.node = [string]$trip.destNode
+        if ($trip.mode -eq 'leave') {
+          Write-PetLog "idle whale left office seat=$i id=$($seat.id) personality=$($trip.personality)"
+          $script:IdleTrips.Remove($i)
+          $script:Seats[$i] = $null
+          Hide-Seat $i
+          return
+        }
+        if ($arrivedActivity -eq 'drink_water' -or $arrivedActivity -eq 'nap_lounge' -or $arrivedActivity -eq 'chat') {
+          Enter-IdleStay $trip $arrivedActivity $now
+          continue
+        }
+        if ($arrivedActivity -eq 'wander') {
+          if (-not (Start-IdleNextDecision $trip $now)) {
+            [void](Set-IdleWalkTo $trip ([string]$script:IdleNetwork.doorKey) 'leave' $now)
+          }
+          continue
+        }
+        $script:IdleTrips.Remove($i)
+        $script:Seats[$i] = $null
+        Hide-Seat $i
+        return
+      }
+      $pos = Get-PointAlong $trip.points ([double]$trip.total) $p
+      $flip = Test-MovesLeft $trip.points ([double]$trip.total) $p
+      if ($trip.mode -eq 'leave') {
+        $opacity = if ($p -lt 0.8) { 1.0 } else { [Math]::Max(0.0, (1.0 - $p) / 0.2) }
+        Render-SneakOutAt $i $now $pos $flip "悄悄溜走中 · $title" $opacity
+        return
+      }
+      $walkLabel = if ($trip.activity -eq 'drink_water') { '去接水中' } elseif ($trip.activity -eq 'nap_lounge') { '去找地方打盹' } elseif ($trip.activity -eq 'chat') { '去找人聊天' } else { '闲逛中' }
+      Render-IdleWhale $i 'walk_idle' $now $pos $flip "$walkLabel · $title"
+      return
+    }
+    return
   }
 }
 
 function Update-IdleLeave([int]$i, $seat, [double]$now) {
   # Evicted while out on an idle excursion: recall off-screen instead of
   # cutting across other desks; release the reserved desk immediately.
+  Hide-IdleChatBubble $i
   $script:IdleTrips.Remove($i)
   $script:Seats[$i] = $null
   Hide-Seat $i
@@ -1017,6 +1339,7 @@ function Update-Simulation {
 }
 
 function Hide-Seat([int]$i) {
+  Hide-IdleChatBubble $i
   $script:WhaleImgs[$i].Visibility = [System.Windows.Visibility]::Collapsed
   $script:WhaleImgs[$i].ToolTip = $null
   $script:WhaleImgs[$i].RenderTransform = [System.Windows.Media.Transform]::Identity
@@ -1538,11 +1861,14 @@ $script:SubBaseY = @()
 $script:SubSlots = @{}
 $script:SubBootstrapTick = $false
 $script:IdleTrips = @{}
-$script:IdleRoutes = @{}
+$script:IdleTripSerials = @{}
+$script:IdleNetwork = $null
 $script:IdleFrames = @{}
 $script:TrayIcon = $null
 $script:TrayTipShown = $false
 $script:TrayPfc = $null
+$script:ChatBubbles = @()
+$script:ChatTexts = @()
 $script:OverlayImgs = @()
 $script:BubbleImgs = @()
 $script:DotImgs = @()
@@ -1623,12 +1949,19 @@ try {
   # Compact MenuItem template: no icon/check gutter on the left. The default
   # Aero2 template reserves an icon column even when IsCheckable is false.
   $script:MenuTemplate = $null
+  $script:ContextMenuTemplate = $null
   try {
     $menuTemplatePath = Join-Path $AssetsDir 'menu-template.xaml'
     if (Test-Path -LiteralPath $menuTemplatePath) {
       $menuTemplateXaml = Get-Content -Raw -LiteralPath $menuTemplatePath -Encoding UTF8
       $script:MenuTemplate = [System.Windows.Markup.XamlReader]::Parse($menuTemplateXaml)
       Write-PetLog 'compact menu template ready'
+    }
+    $contextTemplatePath = Join-Path $AssetsDir 'context-menu-template.xaml'
+    if (Test-Path -LiteralPath $contextTemplatePath) {
+      $contextTemplateXaml = Get-Content -Raw -LiteralPath $contextTemplatePath -Encoding UTF8
+      $script:ContextMenuTemplate = [System.Windows.Markup.XamlReader]::Parse($contextTemplateXaml)
+      Write-PetLog 'flat context menu template ready'
     }
   } catch { Write-PetLog "menu template unavailable: $($_.Exception.Message)" }
 
@@ -1667,16 +2000,32 @@ try {
   $hatsSheet = Load-Bitmap $hatsPath
   $subSheet = Load-Bitmap $subPath
   $idleSheet = Load-Bitmap $idlePath
-  # Safe floor-only routes (generated offline from the office background mask)
-  # so idle excursions never cut across desks or other workstations.
-  $script:IdleRoutes = @{}
+  # Safe floor-only node network (offline A* on the office background mask)
+  # so chained idle excursions never cut across desks or decorations.
+  $script:IdleNetwork = $null
   try {
     $routeFile = Join-Path $AssetsDir 'idle_routes.json'
     if (Test-Path -LiteralPath $routeFile) {
       $routeDoc = Get-Content -Raw -LiteralPath $routeFile -Encoding UTF8 | ConvertFrom-Json
-      foreach ($routeProp in $routeDoc.stations.PSObject.Properties) {
-        $script:IdleRoutes[[int]$routeProp.Name] = $routeProp.Value
+      $netNodes = @{}
+      foreach ($nodeProp in $routeDoc.nodes.PSObject.Properties) {
+        $netNodes[[string]$nodeProp.Name] = @{ x = [double]$nodeProp.Value[0]; y = [double]$nodeProp.Value[1] }
       }
+      $netRoutes = @{}
+      foreach ($fromProp in $routeDoc.routes.PSObject.Properties) {
+        $destMap = @{}
+        foreach ($toProp in $fromProp.Value.PSObject.Properties) {
+          $destMap[[string]$toProp.Name] = ConvertTo-RoutePoints $toProp.Value
+        }
+        $netRoutes[[string]$fromProp.Name] = $destMap
+      }
+      $loopKeys = @($routeDoc.loopKeys | ForEach-Object { [string]$_ })
+      $napKeys = @($routeDoc.napKeys | ForEach-Object { [string]$_ })
+      $script:IdleNetwork = @{
+        nodes = $netNodes; routes = $netRoutes; loopKeys = $loopKeys; napKeys = $napKeys
+        waterKey = [string]$routeDoc.waterKey; doorKey = [string]$routeDoc.doorKey
+      }
+      Write-PetLog "idle network ready: nodes=$($netNodes.Count) fromNodes=$($netRoutes.Count) loops=$($loopKeys.Count)"
     }
   } catch { Write-PetLog "idle routes load failed: $($_.Exception.Message)" }
 
@@ -1919,8 +2268,56 @@ try {
   $script:QueueBadge = $queueBadge
   $script:QueueBadgeText = $queueBadgeText
 
+  # One pixel-font speech bubble per idle visitor seat; shown only while that
+  # whale is chatting with a working coworker. Bubbles follow the speaker.
+  $script:ChatBubbles = @()
+  $script:ChatTexts = @()
+  for ($bubbleIdx = 0; $bubbleIdx -lt 6; $bubbleIdx++) {
+    $chatBorder = New-Object System.Windows.Controls.Border
+    $chatBorder.Width = 96.0
+    $chatBorder.Background = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(255, 246, 216))
+    $chatBorder.BorderBrush = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(90, 74, 42))
+    $chatBorder.BorderThickness = New-Object System.Windows.Thickness(1.5)
+    $chatBorder.CornerRadius = New-Object System.Windows.CornerRadius(4)
+    $chatBorder.Padding = New-Object System.Windows.Thickness(4, 1, 4, 1)
+    $chatBorder.IsHitTestVisible = $false
+    $chatTb = New-Object System.Windows.Controls.TextBlock
+    $chatTb.Foreground = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(43, 33, 18))
+    $chatTb.FontFamily = if ($script:UiFont) { $script:UiFont } else { New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI') }
+    $chatTb.FontSize = 11.0
+    $chatTb.TextAlignment = [System.Windows.TextAlignment]::Center
+    $chatTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
+    try {
+      [System.Windows.Media.TextOptions]::SetTextFormattingMode($chatTb, [System.Windows.Media.TextFormattingMode]::Display)
+      [System.Windows.Media.TextOptions]::SetTextRenderingMode($chatTb, [System.Windows.Media.TextRenderingMode]::Aliased)
+    } catch { }
+    $chatBorder.Child = $chatTb
+    # Small downward tail: the bubble is always centred just above the whale
+    # that is currently speaking, so the tip points at that speaker.
+    $chatTail = New-Object System.Windows.Shapes.Path
+    $chatTail.Data = [System.Windows.Media.Geometry]::Parse('M 0,0 L 5,6 L 10,0 Z')
+    $chatTail.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(255, 246, 216))
+    $chatTail.Stroke = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(90, 74, 42))
+    $chatTail.StrokeThickness = 1.2
+    $chatTail.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+    $chatTail.Margin = New-Object System.Windows.Thickness(0, -1, 0, 0)
+    $chatTail.IsHitTestVisible = $false
+    $chatHost = New-Object System.Windows.Controls.StackPanel
+    $chatHost.Width = 96.0
+    $chatHost.Orientation = [System.Windows.Controls.Orientation]::Vertical
+    $chatHost.IsHitTestVisible = $false
+    $chatHost.Visibility = [System.Windows.Visibility]::Collapsed
+    [void]$chatHost.Children.Add($chatBorder)
+    [void]$chatHost.Children.Add($chatTail)
+    [System.Windows.Controls.Panel]::SetZIndex($chatHost, 1600)
+    [void]$canvas.Children.Add($chatHost)
+    $script:ChatBubbles += $chatHost
+    $script:ChatTexts += $chatTb
+  }
+
   $window.ContextMenu = $null
   $menu = New-Object System.Windows.Controls.ContextMenu
+  if ($script:ContextMenuTemplate) { $menu.Template = $script:ContextMenuTemplate }
   if ($script:UiFont) { $menu.FontFamily = $script:UiFont; $menu.FontSize = 13.0 }
   try {
     [System.Windows.Media.TextOptions]::SetTextFormattingMode($menu, [System.Windows.Media.TextFormattingMode]::Display)
@@ -1950,7 +2347,6 @@ try {
     $script:ThemeMenuEntries += @{ item = $themeItem; choice = $choiceKey; label = $themeLabel }
   }
   [void]$menu.Items.Add($menuTheme)
-  [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
   $menuBack = New-Object System.Windows.Controls.MenuItem
   if ($script:UiFont) { $menuBack.FontFamily = $script:UiFont }
   if ($script:MenuTemplate) { $menuBack.Template = $script:MenuTemplate }
@@ -2093,8 +2489,13 @@ try {
     if ($DebugIdleAfterMs -ge 0.0) {
       # Test hook: turn every demo session idle, let the 20s cooldown elapse
       # in 200ms ticks, then advance DebugIdleAfterMs into the idle excursion.
-      foreach ($sessionItem in $script:Sessions) { $sessionItem.state = 'idle' }
-      $script:ActiveIds = @()
+      # Optional DebugIdleWorkingIds keeps those sessions working/seated so
+      # chat-to-a-busy-coworker episodes can be rendered in isolation.
+      $keepWorking = @($DebugIdleWorkingIds -split ',' | Where-Object { $_ -ne '' })
+      foreach ($sessionItem in $script:Sessions) {
+        if ($keepWorking -contains [string]$sessionItem.id) { $sessionItem.state = 'running' } else { $sessionItem.state = 'idle' }
+      }
+      $script:ActiveIds = @($keepWorking)
       Update-Simulation -NowOverride $debugNow
       $idleSteps = [int][Math]::Ceiling($DebugIdleAfterMs / 200.0)
       for ($step = 1; $step -le $idleSteps; $step++) {

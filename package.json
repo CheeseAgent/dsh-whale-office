@@ -1,6 +1,6 @@
 {
   "name": "dsh-whale-office",
-  "version": "0.1.9",
+  "version": "0.2.0",
   "license": "MIT",
   "homepage": "https://github.com/CheeseAgent/dsh-whale-office#readme",
   "repository": {
@@ -18,7 +18,7 @@
     "pixel-art",
     "whale"
   ],
-  "description": "A borderless, desktop-level pixel-art whale office pet (assets v2.1.0): six swivel-chair desks with per-session hashed hats, sub-agent baby whales (enter/done/exit lifecycles), off-duty idle outings along desk-safe floor routes (wander, water cooler, nap), seasonal holiday offices, priority eviction for a seventh session with a +N queue badge, pixel-font menus/tooltips (OFL Fusion Pixel), and a sliding glass door; sits outside the DSH window, draggable, always on top.",
+  "description": "A borderless, desktop-level pixel-art whale office pet (assets v2.1.0): six swivel-chair desks with per-session hashed hats, sub-agent baby whales, session-bound idle personalities that chain floor-safe wander / water / nap / chat episodes before eventually walking out, pixel-font menus/tooltips/speech bubbles (OFL Fusion Pixel), compact context menu, tray reopen, and a sliding glass door; sits outside the DSH window, draggable, always on top.",
   "type": "module",
   "scripts": {
     "test": "node --test tests/run.test.mjs && powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tests/pet-tests.ps1",
