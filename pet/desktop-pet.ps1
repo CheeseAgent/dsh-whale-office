@@ -361,7 +361,12 @@ function New-Crop([System.Windows.Media.Imaging.BitmapSource]$sheet, [int]$x, [i
 
 function Update-ThemeChecks {
   foreach ($entry in $script:ThemeMenuEntries) {
-    try { $entry.item.IsChecked = ($entry.choice -eq $script:ThemeChoice) } catch { }
+    try {
+      # Single-select marker drawn in the header (pixel font); no WPF check-box
+      # column, which rendered every IsCheckable item as checked on this theme.
+      $mark = if ($entry.choice -eq $script:ThemeChoice) { '* ' } else { '  ' }
+      $entry.item.Header = $mark + [string]$entry.label
+    } catch { }
   }
 }
 
@@ -444,7 +449,43 @@ function Reset-PetPosition {
 
 function Close-Pet {
   try { $script:Timer.Stop() } catch { }
+  Remove-TrayIcon
   try { $script:Window.Close() } catch { }
+}
+
+function Remove-TrayIcon {
+  try {
+    if ($script:TrayIcon) {
+      $script:TrayIcon.Visible = $false
+      $script:TrayIcon.Dispose()
+      $script:TrayIcon = $null
+    }
+  } catch { }
+}
+
+function Hide-PetToTray {
+  try {
+    if ($script:Window) { $script:Window.Hide() }
+    Write-PetLog 'pet hidden to tray'
+    if ($script:TrayIcon -and -not $script:TrayTipShown) {
+      $script:TrayTipShown = $true
+      try {
+        $script:TrayIcon.ShowBalloonTip(1800, '鲸鱼工位', '桌宠已收到托盘，点右下角的小鲸鱼图标就能重新打开。', [System.Windows.Forms.ToolTipIcon]::Info)
+      } catch { }
+    }
+  } catch { Write-PetLog "hide to tray failed: $($_.Exception.Message)" }
+}
+
+function Show-PetFromTray {
+  try {
+    if ($script:Window) {
+      $script:Window.Show()
+      $script:Window.WindowState = [System.Windows.WindowState]::Normal
+      $script:Window.Topmost = $true
+      try { [void]$script:Window.Activate() } catch { }
+      Write-PetLog 'pet shown from tray'
+    }
+  } catch { Write-PetLog "show from tray failed: $($_.Exception.Message)" }
 }
 
 function Test-InteractivePoint([double]$x, [double]$y) {
@@ -580,6 +621,31 @@ function Get-RouteBackFromDistance($points, [double]$total, [double]$travelled) 
   return ,@($points[0])
 }
 
+function Get-RouteForwardSegment($points, [double]$total, [double]$fromDist, [double]$toDist) {
+  $from = [Math]::Max(0.0, [Math]::Min($total, $fromDist))
+  $to = [Math]::Max(0.0, [Math]::Min($total, $toDist))
+  if ($to -lt $from) { $tmp = $from; $from = $to; $to = $tmp }
+  $out = @()
+  $fromProg = if ($total -gt 0) { $from / $total } else { 0.0 }
+  $toProg = if ($total -gt 0) { $to / $total } else { 0.0 }
+  $out += (Get-PointAlong $points $total $fromProg)
+  $acc = 0.0
+  for ($j = 1; $j -lt $points.Count; $j++) {
+    $a = $points[$j - 1]; $b = $points[$j]
+    $seg = [Math]::Sqrt([Math]::Pow([double]$b.x - [double]$a.x, 2) + [Math]::Pow([double]$b.y - [double]$a.y, 2))
+    $acc += $seg
+    if ($acc -gt $from + 0.5 -and $acc -lt $to - 0.5) { $out += $b }
+  }
+  $out += (Get-PointAlong $points $total $toProg)
+  $clean = @()
+  foreach ($p in $out) {
+    if ($clean.Count -eq 0 -or ([Math]::Abs([double]$p.x - [double]$clean[$clean.Count - 1].x) + [Math]::Abs([double]$p.y - [double]$clean[$clean.Count - 1].y)) -gt 0.01) {
+      $clean += $p
+    }
+  }
+  return ,$clean
+}
+
 function Set-PetTooltip($img, [string]$text) {
   if (-not $text) { $img.ToolTip = $null; return }
   $tipObj = New-Object System.Windows.Controls.ToolTip
@@ -669,17 +735,18 @@ function Start-IdleTrip([int]$i, $seat, [double]$now) {
     $points = ConvertTo-RoutePoints $routes.wander
     if ($points.Count -lt 2) { return $false }
     $total = Get-PathTotal $points
-    $trip = @{ mode = 'wander'; startedAt = $now; points = $points; total = $total; loop = $true }
+    $trip = @{ mode = 'wander'; startedAt = $now; points = $points; total = $total; loop = $true; returnSamples = $routes.wanderReturn }
   } elseif ($personality -eq 'drink_water') {
     $points = ConvertTo-RoutePoints $routes.drink_water
     $total = Get-PathTotal $points
-    $trip = @{ mode = 'walk'; startedAt = $now; points = $points; total = $total; duration = [Math]::Max(100.0, ($total / $script:IdleWalkSpeed) * 1000.0); stayAnim = 'drink_water'; stayLabel = '接水中'; stayAt = $points[$points.Count - 1] }
+    $trip = @{ mode = 'walk'; startedAt = $now; points = $points; total = $total; duration = [Math]::Max(100.0, ($total / $script:IdleWalkSpeed) * 1000.0); stayAnim = 'drink_water'; stayLabel = '接水中'; stayAt = $points[$points.Count - 1]; returnSamples = $routes.drinkReturn }
   } else {
     $napRaw = @($routes.nap)
     $idx = [int]((Get-StringHashUInt32 ([string]$seat.id + ':nap')) % $napRaw.Count)
     $points = ConvertTo-RoutePoints $napRaw[$idx]
     $total = Get-PathTotal $points
-    $trip = @{ mode = 'walk'; startedAt = $now; points = $points; total = $total; duration = [Math]::Max(100.0, ($total / $script:IdleWalkSpeed) * 1000.0); stayAnim = 'nap_lounge'; stayLabel = '打盹中'; stayAt = $points[$points.Count - 1] }
+    $napReturns = @($routes.napReturn)
+    $trip = @{ mode = 'walk'; startedAt = $now; points = $points; total = $total; duration = [Math]::Max(100.0, ($total / $script:IdleWalkSpeed) * 1000.0); stayAnim = 'nap_lounge'; stayLabel = '打盹中'; stayAt = $points[$points.Count - 1]; returnSamples = $napReturns[$idx] }
   }
   $script:IdleTrips[$i] = $trip
   $seat.phase = 'away'
@@ -689,6 +756,7 @@ function Start-IdleTrip([int]$i, $seat, [double]$now) {
 function Start-IdleReturn([int]$i, $seat, [double]$now) {
   $trip = $script:IdleTrips[$i]
   if (-not $trip) { return }
+  if ($trip.mode -eq 'return') { return }
   $points = $trip.points
   $total = [double]$trip.total
   $elapsed = [Math]::Max(0.0, $now - [double]$trip.startedAt)
@@ -702,6 +770,45 @@ function Start-IdleReturn([int]$i, $seat, [double]$now) {
     $p = if ($duration -gt 0) { [Math]::Min(1.0, $elapsed / $duration) } else { 1.0 }
     $dist = $p * $total
   }
+  # v0.1.7: use the nearest precomputed route sample and its shortest safe
+  # shortcut back to this desk (A* on the floor mask), instead of retracing
+  # the whole sightseeing loop. The short along-route hop to the sample is
+  # still floor-safe.
+  $samples = $trip.returnSamples
+  if ($samples -and @($samples).Count -gt 0) {
+    $best = $null; $bestDiff = [double]::MaxValue
+    foreach ($smp in @($samples)) {
+      $sd = [double]$smp.d
+      $diff = [Math]::Abs($sd - $dist)
+      if ($diff -lt $bestDiff) { $bestDiff = $diff; $best = $smp }
+    }
+    if ($best) {
+      $sd = [double]$best.d
+      $seg = $null
+      if ($sd -ge $dist) {
+        $seg = Get-RouteForwardSegment $points $total $dist $sd
+      } else {
+        $forward = Get-RouteForwardSegment $points $total $sd $dist
+        $rev = @()
+        if ($forward) { for ($k = @($forward).Count - 1; $k -ge 0; $k--) { $rev += @($forward)[$k] } }
+        $seg = $rev
+      }
+      $shortcut = ConvertTo-RoutePoints $best.path
+      $back = @()
+      if ($seg) { foreach ($p in @($seg)) { if ($p) { $back += $p } } }
+      for ($k = 1; $k -lt $shortcut.Count; $k++) { $back += $shortcut[$k] }
+      if ($back.Count -ge 2) {
+        $trip.mode = 'return'
+        $trip.points = $back
+        $trip.total = Get-PathTotal $back
+        $trip.startedAt = $now
+        $trip.duration = [Math]::Max(150.0, ([double]$trip.total / $script:IdleReturnSpeed) * 1000.0)
+        $seat.phase = 'return'
+        return
+      }
+    }
+  }
+  # Fallback for older route files without shortcuts: reverse traveled path.
   $back = Get-RouteBackFromDistance $points $total $dist
   if (-not $back -or $back.Count -lt 2) { $back = @($points[$points.Count - 1], $points[0]) }
   $trip.mode = 'return'
@@ -1433,6 +1540,9 @@ $script:SubBootstrapTick = $false
 $script:IdleTrips = @{}
 $script:IdleRoutes = @{}
 $script:IdleFrames = @{}
+$script:TrayIcon = $null
+$script:TrayTipShown = $false
+$script:TrayPfc = $null
 $script:OverlayImgs = @()
 $script:BubbleImgs = @()
 $script:DotImgs = @()
@@ -1811,16 +1921,16 @@ try {
   foreach ($themeChoice in @('auto', 'default', 'christmas', 'lunar_new_year', 'halloween')) {
     $themeItem = New-Object System.Windows.Controls.MenuItem
     if ($script:UiFont) { $themeItem.FontFamily = $script:UiFont }
-    $themeItem.Header = [string]$script:ThemeLabels[$themeChoice]
-    $themeItem.IsCheckable = $true
-    $themeItem.IsChecked = ($themeChoice -eq $script:ThemeChoice)
+    $themeLabel = [string]$script:ThemeLabels[$themeChoice]
+    $themeMark = if ($themeChoice -eq $script:ThemeChoice) { '* ' } else { '  ' }
+    $themeItem.Header = $themeMark + $themeLabel
     $themeItem.Tag = $themeChoice
     $themeItem.Add_Click({
       param($sender, $evt)
       Set-PetThemeChoice ([string]$sender.Tag)
     })
     [void]$menuTheme.Items.Add($themeItem)
-    $script:ThemeMenuEntries += @{ item = $themeItem; choice = $themeChoice }
+    $script:ThemeMenuEntries += @{ item = $themeItem; choice = $themeChoice; label = $themeLabel }
   }
   [void]$menu.Items.Add($menuTheme)
   [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
@@ -1830,8 +1940,8 @@ try {
   $menuBack.Add_Click({ Reset-PetPosition })
   $menuQuit = New-Object System.Windows.Controls.MenuItem
   if ($script:UiFont) { $menuQuit.FontFamily = $script:UiFont }
-  $menuQuit.Header = '退出桌宠'
-  $menuQuit.Add_Click({ Close-Pet })
+  $menuQuit.Header = '收起桌宠（托盘）'
+  $menuQuit.Add_Click({ Hide-PetToTray })
   [void]$menu.Items.Add($menuBack)
   [void]$menu.Items.Add($menuQuit)
   $window.ContextMenu = $menu
@@ -1984,6 +2094,54 @@ try {
     Write-PetLog 'debug render done'
     exit 0
   }
+
+  # System-tray entry: the desk pet can be tucked away and reopened from the
+  # notification area at any time (the bridge keeps running while hidden).
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    $tray = New-Object System.Windows.Forms.NotifyIcon
+    $trayIconPath = Join-Path $AssetsDir 'whale-tray.ico'
+    if (Test-Path -LiteralPath $trayIconPath) {
+      $tray.Icon = New-Object System.Drawing.Icon($trayIconPath)
+    } else {
+      $tray.Icon = [System.Drawing.SystemIcons]::Application
+    }
+    $tray.Text = '鲸鱼工位 · 点击重新打开'
+    $trayMenu = New-Object System.Windows.Forms.ContextMenuStrip
+    $trayFont = $null
+    try {
+      $gdiFontFile = Join-Path (Join-Path $AssetsDir 'fonts') 'fusion-pixel-12px-proportional-sc.ttf'
+      if (Test-Path -LiteralPath $gdiFontFile) {
+        $pfc = New-Object System.Drawing.Text.PrivateFontCollection
+        $pfc.AddFontFile($gdiFontFile)
+        if ($pfc.Families.Count -gt 0) {
+          $trayFont = New-Object System.Drawing.Font($pfc.Families[0], 12.0, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+          $script:TrayPfc = $pfc
+        }
+      }
+    } catch { }
+    $trayShow = New-Object System.Windows.Forms.ToolStripMenuItem
+    $trayShow.Text = '显示鲸鱼工位'
+    if ($trayFont) { $trayShow.Font = $trayFont }
+    $trayShow.Add_Click({ Show-PetFromTray })
+    $trayExit = New-Object System.Windows.Forms.ToolStripMenuItem
+    $trayExit.Text = '退出桌宠（彻底）'
+    if ($trayFont) { $trayExit.Font = $trayFont }
+    $trayExit.Add_Click({ Close-Pet })
+    [void]$trayMenu.Items.Add($trayShow)
+    [void]$trayMenu.Items.Add($trayExit)
+    $tray.ContextMenuStrip = $trayMenu
+    $tray.Add_MouseClick({
+      param($sender, $e)
+      if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Show-PetFromTray }
+    })
+    $tray.Visible = $true
+    $script:TrayIcon = $tray
+    $script:TrayMenu = $trayMenu
+    $script:Window.Add_Closed({ Remove-TrayIcon })
+    Write-PetLog 'tray icon ready'
+  } catch { Write-PetLog "tray icon init failed: $($_.Exception.Message)" }
 
   Write-PetLog 'showing window'
   $window.Show()
