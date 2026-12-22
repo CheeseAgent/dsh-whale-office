@@ -285,82 +285,127 @@ $script:NapSpots = @(
 # old 14 user-picked tile slots were calibrated to the old smaller room and do
 # not apply here. For this first try the prop system keeps only the three
 # default anchors below, and decor/grid mode is disabled (see Set-DecorMode).
-# Drag targets for furniture placement: 35 floor tile centres (detected from
-# room_empty_base.png seam lattice, tile 111x55.5), filtered to those whose
-# centre lies inside the visible floor polygon and clear of the six fixed desk
-# footprints. Props snap only to these anchors, so they can never be dragged
-# onto a wall / door / desk.
+# ALL floor tiles inside the room floor polygon (78 tiles). Tiles under a desk's
+# or chair's overhanging artwork stay usable; only the ground-contact tiles in
+# FixedOccupiedSlots (desk pivots + chair/whale feet) are blocked. Z-order still
+# uses groundAnchorY so a prop placed behind a desk is naturally occluded.
 $script:PlacementSlots = @(
-  @{ x = 1055.5; y = 464.2 }   # slot 0 (tile 1)
-  @{ x = 1111.5; y = 492.2 }   # slot 1 (tile 2)
-  @{ x = 1056.5; y = 519.8 }   # slot 2 (tile 3)
-  @{ x = 553.5; y = 323.2 }   # slot 3 (tile 4)
-  @{ x = 721.5; y = 407.2 }   # slot 4 (tile 5)
-  @{ x = 833.5; y = 463.2 }   # slot 5 (tile 6)
-  @{ x = 1001.5; y = 547.2 }   # slot 6 (tile 7)
-  @{ x = 554.5; y = 378.8 }   # slot 7 (tile 8)
-  @{ x = 666.5; y = 434.8 }   # slot 8 (tile 9)
-  @{ x = 778.5; y = 490.8 }   # slot 9 (tile 10)
-  @{ x = 834.5; y = 518.8 }   # slot 10 (tile 11)
-  @{ x = 890.5; y = 546.8 }   # slot 11 (tile 12)
-  @{ x = 946.5; y = 574.8 }   # slot 12 (tile 13)
-  @{ x = 779.5; y = 546.2 }   # slot 13 (tile 14)
-  @{ x = 835.5; y = 574.2 }   # slot 14 (tile 15)
-  @{ x = 891.5; y = 602.2 }   # slot 15 (tile 16)
-  @{ x = 780.5; y = 601.8 }   # slot 16 (tile 17)
-  @{ x = 836.5; y = 629.8 }   # slot 17 (tile 18)
-  @{ x = 333.5; y = 433.2 }   # slot 18 (tile 19)
-  @{ x = 781.5; y = 657.2 }   # slot 19 (tile 20)
-  @{ x = 278.5; y = 460.8 }   # slot 20 (tile 21)
-  @{ x = 334.5; y = 488.8 }   # slot 21 (tile 22)
-  @{ x = 446.5; y = 544.8 }   # slot 22 (tile 23)
-  @{ x = 558.5; y = 600.8 }   # slot 23 (tile 24)
-  @{ x = 670.5; y = 656.8 }   # slot 24 (tile 25)
-  @{ x = 726.5; y = 684.8 }   # slot 25 (tile 26)
-  @{ x = 223.5; y = 488.2 }   # slot 26 (tile 27)
-  @{ x = 279.5; y = 516.2 }   # slot 27 (tile 28)
-  @{ x = 335.5; y = 544.2 }   # slot 28 (tile 29)
-  @{ x = 391.5; y = 572.2 }   # slot 29 (tile 30)
-  @{ x = 447.5; y = 600.2 }   # slot 30 (tile 31)
-  @{ x = 503.5; y = 628.2 }   # slot 31 (tile 32)
-  @{ x = 559.5; y = 656.2 }   # slot 32 (tile 33)
-  @{ x = 615.5; y = 684.2 }   # slot 33 (tile 34)
-  @{ x = 671.5; y = 712.2 }   # slot 34 (tile 35)
+  @{ x = 663.5; y = 268.2 }   # 1
+  @{ x = 719.5; y = 296.2 }   # 2
+  @{ x = 775.5; y = 324.2 }   # 3
+  @{ x = 831.5; y = 352.2 }   # 4
+  @{ x = 887.5; y = 380.2 }   # 5
+  @{ x = 943.5; y = 408.2 }   # 6
+  @{ x = 999.5; y = 436.2 }   # 7
+  @{ x = 1055.5; y = 464.2 }   # 8
+  @{ x = 1111.5; y = 492.2 }   # 9
+  @{ x = 608.5; y = 295.8 }   # 10
+  @{ x = 664.5; y = 323.8 }   # 11
+  @{ x = 720.5; y = 351.8 }   # 12
+  @{ x = 776.5; y = 379.8 }   # 13
+  @{ x = 832.5; y = 407.8 }   # 14
+  @{ x = 888.5; y = 435.8 }   # 15
+  @{ x = 944.5; y = 463.8 }   # 16
+  @{ x = 1000.5; y = 491.8 }   # 17
+  @{ x = 1056.5; y = 519.8 }   # 18
+  @{ x = 553.5; y = 323.2 }   # 19
+  @{ x = 609.5; y = 351.2 }   # 20
+  @{ x = 665.5; y = 379.2 }   # 21
+  @{ x = 721.5; y = 407.2 }   # 22
+  @{ x = 777.5; y = 435.2 }   # 23
+  @{ x = 833.5; y = 463.2 }   # 24
+  @{ x = 889.5; y = 491.2 }   # 25
+  @{ x = 945.5; y = 519.2 }   # 26
+  @{ x = 1001.5; y = 547.2 }   # 27
+  @{ x = 554.5; y = 378.8 }   # 28
+  @{ x = 610.5; y = 406.8 }   # 29
+  @{ x = 666.5; y = 434.8 }   # 30
+  @{ x = 722.5; y = 462.8 }   # 31
+  @{ x = 778.5; y = 490.8 }   # 32
+  @{ x = 834.5; y = 518.8 }   # 33
+  @{ x = 890.5; y = 546.8 }   # 34
+  @{ x = 946.5; y = 574.8 }   # 35
+  @{ x = 499.5; y = 406.2 }   # 36
+  @{ x = 555.5; y = 434.2 }   # 37
+  @{ x = 611.5; y = 462.2 }   # 38
+  @{ x = 667.5; y = 490.2 }   # 39
+  @{ x = 723.5; y = 518.2 }   # 40
+  @{ x = 779.5; y = 546.2 }   # 41
+  @{ x = 835.5; y = 574.2 }   # 42
+  @{ x = 891.5; y = 602.2 }   # 43
+  @{ x = 444.5; y = 433.8 }   # 44
+  @{ x = 500.5; y = 461.8 }   # 45
+  @{ x = 556.5; y = 489.8 }   # 46
+  @{ x = 612.5; y = 517.8 }   # 47
+  @{ x = 668.5; y = 545.8 }   # 48
+  @{ x = 724.5; y = 573.8 }   # 49
+  @{ x = 780.5; y = 601.8 }   # 50
+  @{ x = 836.5; y = 629.8 }   # 51
+  @{ x = 333.5; y = 433.2 }   # 52
+  @{ x = 389.5; y = 461.2 }   # 53
+  @{ x = 445.5; y = 489.2 }   # 54
+  @{ x = 501.5; y = 517.2 }   # 55
+  @{ x = 557.5; y = 545.2 }   # 56
+  @{ x = 613.5; y = 573.2 }   # 57
+  @{ x = 669.5; y = 601.2 }   # 58
+  @{ x = 725.5; y = 629.2 }   # 59
+  @{ x = 781.5; y = 657.2 }   # 60
+  @{ x = 278.5; y = 460.8 }   # 61
+  @{ x = 334.5; y = 488.8 }   # 62
+  @{ x = 390.5; y = 516.8 }   # 63
+  @{ x = 446.5; y = 544.8 }   # 64
+  @{ x = 502.5; y = 572.8 }   # 65
+  @{ x = 558.5; y = 600.8 }   # 66
+  @{ x = 614.5; y = 628.8 }   # 67
+  @{ x = 670.5; y = 656.8 }   # 68
+  @{ x = 726.5; y = 684.8 }   # 69
+  @{ x = 223.5; y = 488.2 }   # 70
+  @{ x = 279.5; y = 516.2 }   # 71
+  @{ x = 335.5; y = 544.2 }   # 72
+  @{ x = 391.5; y = 572.2 }   # 73
+  @{ x = 447.5; y = 600.2 }   # 74
+  @{ x = 503.5; y = 628.2 }   # 75
+  @{ x = 559.5; y = 656.2 }   # 76
+  @{ x = 615.5; y = 684.2 }   # 77
+  @{ x = 671.5; y = 712.2 }   # 78
 )
+# Floor tiles occupied by fixed furniture ground contacts only (0-based):
+# desks 11,13,25,53,55,57 and chair/whale feet 20,22,24,62,64,66 (1-based).
+$script:FixedOccupiedSlots = @(11, 13, 25, 53, 55, 57, 20, 22, 24, 62, 64, 66)
 $script:PropDefs = [ordered]@{
   water_cooler = @{
     id = 'water_cooler'; kind = 'facility'; label = '饮水机'; file = 'props_v32\prop_water_cooler.png'
-    width = 68.0; height = 126.0; pivotX = 34.0; pivotY = 114.0; scale = 1.0; defaultSlot = 1
+    width = 68.0; height = 126.0; pivotX = 34.0; pivotY = 114.0; scale = 1.0; defaultSlot = 8
     interactX = -48.0; interactY = 16.0; drinkLabel = '接水中'; walkLabel = '去接水中'
   }
   coffee_machine = @{
     id = 'coffee_machine'; kind = 'facility'; label = '咖啡机'; file = 'props_v32\prop_coffee_machine.png'
-    width = 94.0; height = 126.0; pivotX = 47.0; pivotY = 114.0; scale = 1.0; defaultSlot = 3
+    width = 94.0; height = 126.0; pivotX = 47.0; pivotY = 114.0; scale = 1.0; defaultSlot = 27
     interactX = -52.0; interactY = 16.0; drinkLabel = '喝咖啡中'; walkLabel = '去喝咖啡'
   }
   christmas_tree = @{
     id = 'christmas_tree'; kind = 'holiday'; theme = 'christmas'; label = '圣诞树'; file = 'props_v32\prop_christmas_tree.png'
-    width = 92.0; height = 134.0; pivotX = 45.0; pivotY = 122.0; scale = 1.0; defaultSlot = 26
+    width = 92.0; height = 134.0; pivotX = 45.0; pivotY = 122.0; scale = 1.0; defaultSlot = 60
   }
   kumquat_tree = @{
     id = 'kumquat_tree'; kind = 'holiday'; theme = 'lunar_new_year'; label = '年橘盆栽'; file = 'props_v32\prop_kumquat_tree.png'
-    width = 94.0; height = 120.0; pivotX = 46.0; pivotY = 108.0; scale = 1.0; defaultSlot = 26
+    width = 94.0; height = 120.0; pivotX = 46.0; pivotY = 108.0; scale = 1.0; defaultSlot = 60
   }
   jack_o_lantern = @{
     id = 'jack_o_lantern'; kind = 'holiday'; theme = 'halloween'; label = '南瓜灯'; file = 'props_v32\prop_jack_o_lantern.png'
-    width = 78.0; height = 70.0; pivotX = 38.0; pivotY = 58.0; scale = 1.0; defaultSlot = 26
+    width = 78.0; height = 70.0; pivotX = 38.0; pivotY = 58.0; scale = 1.0; defaultSlot = 60
   }
   mooncakes_table = @{
     id = 'mooncakes_table'; kind = 'holiday'; theme = 'mid_autumn'; label = '月饼茶几'; file = 'props_v32\prop_mooncakes_table.png'
-    width = 139.0; height = 102.0; pivotX = 69.0; pivotY = 90.0; scale = 1.0; defaultSlot = 26
+    width = 139.0; height = 102.0; pivotX = 69.0; pivotY = 90.0; scale = 1.0; defaultSlot = 60
   }
   rose_bouquet = @{
     id = 'rose_bouquet'; kind = 'holiday'; theme = 'valentine'; label = '玫瑰花瓶'; file = 'props_v32\prop_rose_bouquet.png'
-    width = 92.0; height = 106.0; pivotX = 45.0; pivotY = 94.0; scale = 1.0; defaultSlot = 26
+    width = 92.0; height = 106.0; pivotX = 45.0; pivotY = 94.0; scale = 1.0; defaultSlot = 60
   }
   sakura_bonsai = @{
     id = 'sakura_bonsai'; kind = 'holiday'; theme = 'sakura_spring'; label = '樱花盆景'; file = 'props_v32\prop_sakura_bonsai.png'
-    width = 108.0; height = 116.0; pivotX = 54.0; pivotY = 104.0; scale = 1.0; defaultSlot = 26
+    width = 108.0; height = 116.0; pivotX = 54.0; pivotY = 104.0; scale = 1.0; defaultSlot = 60
   }
 }
 $script:PropOrder = @('water_cooler', 'coffee_machine', 'christmas_tree', 'kumquat_tree', 'jack_o_lantern', 'mooncakes_table', 'rose_bouquet', 'sakura_bonsai')
@@ -375,7 +420,7 @@ $script:PropDragId = ''
 $script:PropDragging = $false
 $script:PropDragOffX = 0.0
 $script:PropDragOffY = 0.0
-$script:PropPosFile = Join-Path $env:LOCALAPPDATA 'dsh-whale-pet\furniture.json'
+$script:PropPosFile = Join-Path $env:LOCALAPPDATA 'dsh-whale-pet\furniture_v2.json'
 $script:DecorMode = $false
 $script:DecorMenuItem = $null
 $script:DecorHint = $null
@@ -690,6 +735,7 @@ function Get-PetNowMs {
 }
 
 function Find-NearestSlot([double]$x, [double]$y) {
+  foreach ($fo in $script:FixedOccupiedSlots) { $occupied[[int]$fo] = $true }
   $best = -1
   $bestD = [double]::MaxValue
   for ($si = 0; $si -lt $script:PlacementSlots.Count; $si++) {
@@ -742,6 +788,7 @@ function Update-SlotVisuals {
     $st = $script:PropState[$propId]
     if ($st) { $occupied[[int]$st.slot] = $true }
   }
+  foreach ($fo in $script:FixedOccupiedSlots) { $occupied[[int]$fo] = $true }
   for ($si = 0; $si -lt $script:SlotShapes.Count; $si++) {
     $poly = $script:SlotShapes[$si]
     $poly.Visibility = [System.Windows.Visibility]::Visible
@@ -2204,7 +2251,10 @@ function Update-AmbientLife([double]$now) {
       # v3.0: the cooler is a draggable prop now, so its bubbles float from
       # wherever the water cooler currently stands.
       $waterPos = $script:PropState['water_cooler']
-      if ($waterPos) { $cx = [double]$waterPos.x + 10.0; $cy = [double]$waterPos.y - 80.0 }
+      # v3.2 high-res water cooler: sprite is 68x126 pivot(34,114); bottle/spout
+      # is near local (32..44, 42..70) -> keep the bubble over the cooler body
+      # (was +10,-80 which rendered beside/outside the new sprite silhouette).
+      if ($waterPos) { $cx = [double]$waterPos.x - 2.0; $cy = [double]$waterPos.y - 68.0 }
       $cy = $cy + [Math]::Sin($now / 780.0) * 5.0
       [System.Windows.Controls.Canvas]::SetLeft($script:AmbientBubbleImg, (($cx - [double]$script:CropX) * [double]$script:S) - 7.0)
       [System.Windows.Controls.Canvas]::SetTop($script:AmbientBubbleImg, (($cy - [double]$script:CropY) * [double]$script:S) - 7.0)
