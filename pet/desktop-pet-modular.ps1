@@ -739,15 +739,18 @@ function Get-PetNowMs {
 # props cover a single tile; wide props (mooncakes_table) declare footprint
 # offsets in native tile units (dx/dy from the anchor tile centre). If any
 # footprint tile is not a legal floor tile the anchor is invalid -> empty array.
-function Get-PropFootprintSlots([string]$propId, [int]$slotIndex) {
+function Get-PropFootprintSlots([string]$propId, [int]$slotIndex, [bool]$flip = $false) {
   $result = New-Object System.Collections.ArrayList
   if ($slotIndex -lt 0 -or $slotIndex -ge $script:PlacementSlots.Count) { return @() }
   [void]$result.Add($slotIndex)
   $def = $script:PropDefs[$propId]
   if (-not $def -or -not $def.footprint) { return @($result.ToArray()) }
   $base = $script:PlacementSlots[$slotIndex]
+  $dir = 1.0
+  if ($flip) { $dir = -1.0 }
   foreach ($off in @($def.footprint)) {
-    $tx = [double]$base.x + [double]$off.dx
+    # Mirror the footprint around the (centered) anchor when the sprite is flipped.
+    $tx = [double]$base.x + [double]$off.dx * $dir
     $ty = [double]$base.y + [double]$off.dy
     $found = -1
     for ($i = 0; $i -lt $script:PlacementSlots.Count; $i++) {
@@ -785,14 +788,17 @@ function Find-NearestFreeSlot([double]$x, [double]$y, [string]$exceptId) {
     if (-not $img -or [string]$img.Visibility -ne 'Visible') { continue }
     $st = $script:PropState[$propId]
     if ($st) {
-      foreach ($fs in @(Get-PropFootprintSlots $propId ([int]$st.slot))) { $occupied[[int]$fs] = $true }
+      foreach ($fs in @(Get-PropFootprintSlots $propId ([int]$st.slot) ([bool]$st.flip))) { $occupied[[int]$fs] = $true }
     }
   }
+  $dragFlip = $false
+  $dragSt = $script:PropState[$exceptId]
+  if ($dragSt) { $dragFlip = [bool]$dragSt.flip }
   $best = -1
   $bestD = [double]::MaxValue
   for ($si = 0; $si -lt $script:PlacementSlots.Count; $si++) {
     if ($occupied.ContainsKey($si)) { continue }
-    $candTiles = @(Get-PropFootprintSlots $exceptId $si)
+    $candTiles = @(Get-PropFootprintSlots $exceptId $si $dragFlip)
     if ($candTiles.Count -eq 0) { continue }
     $bad = $false
     foreach ($ct in $candTiles) { if ($occupied.ContainsKey([int]$ct)) { $bad = $true; break } }
@@ -823,12 +829,12 @@ function Update-SlotVisuals {
     if (-not $img -or $img.Visibility -ne [System.Windows.Visibility]::Visible) { continue }
     $st = $script:PropState[$propId]
     if ($st) {
-      foreach ($fs in @(Get-PropFootprintSlots $propId ([int]$st.slot))) { $occupied[[int]$fs] = $true }
+      foreach ($fs in @(Get-PropFootprintSlots $propId ([int]$st.slot) ([bool]$st.flip))) { $occupied[[int]$fs] = $true }
     }
   }
   foreach ($fo in $script:FixedOccupiedSlots) { $occupied[[int]$fo] = $true }
   $targetFoot = @()
-  if ([int]$script:SlotTarget -ge 0 -and $script:PropDragId) { $targetFoot = @(Get-PropFootprintSlots ([string]$script:PropDragId) ([int]$script:SlotTarget)) }
+  if ([int]$script:SlotTarget -ge 0 -and $script:PropDragId) { $tst = $script:PropState[$script:PropDragId]; $tflip = $false; if ($tst) { $tflip = [bool]$tst.flip }; $targetFoot = @(Get-PropFootprintSlots ([string]$script:PropDragId) ([int]$script:SlotTarget) $tflip) }
   for ($si = 0; $si -lt $script:SlotShapes.Count; $si++) {
     $poly = $script:SlotShapes[$si]
     $poly.Visibility = [System.Windows.Visibility]::Visible
@@ -989,7 +995,7 @@ function Resolve-PropCollisions {
     if (-not $isVisible) { continue }
     $slot = [int]$st.slot
     if ($slot -lt 0 -or $slot -ge $script:PlacementSlots.Count) { $slot = [int]$def.defaultSlot }
-    $tiles = @(Get-PropFootprintSlots $propId $slot)
+    $tiles = @(Get-PropFootprintSlots $propId $slot ([bool]$st.flip))
     $conflict = ($tiles.Count -eq 0)
     if (-not $conflict) {
       foreach ($t in $tiles) { if ($used.ContainsKey([int]$t)) { $conflict = $true; break } }
@@ -999,7 +1005,7 @@ function Resolve-PropCollisions {
       $best = -1
       $bestD = [double]::MaxValue
       for ($si = 0; $si -lt $script:PlacementSlots.Count; $si++) {
-        $ct = @(Get-PropFootprintSlots $propId $si)
+        $ct = @(Get-PropFootprintSlots $propId $si ([bool]$st.flip))
         if ($ct.Count -eq 0) { continue }
         $bad = $false
         foreach ($t in $ct) { if ($used.ContainsKey([int]$t)) { $bad = $true; break } }
@@ -1012,7 +1018,7 @@ function Resolve-PropCollisions {
       }
       if ($best -ge 0) {
         $slot = $best
-        $tiles = @(Get-PropFootprintSlots $propId $slot)
+        $tiles = @(Get-PropFootprintSlots $propId $slot ([bool]$st.flip))
       }
     }
     $sp = $script:PlacementSlots[$slot]
@@ -3825,7 +3831,11 @@ try {
             $propSlot = $script:PropState[$dragId]
             if ($propSlot) {
               $propSlot.flip = -not [bool]$propSlot.flip
-              Update-PropVisual $dragId
+              # Footprint mirrors with the sprite; if the flipped footprint now
+              # clashes with a fixed/other tile, Resolve moves it to a free anchor.
+              Resolve-PropCollisions
+              Update-PropVisuals
+              Update-SlotVisuals
               Save-PropPositions
               Write-PetLog "prop flip=$($propSlot.flip) id=$dragId"
             }
