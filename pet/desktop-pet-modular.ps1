@@ -369,43 +369,44 @@ $script:PlacementSlots = @(
   @{ x = 615.5; y = 684.2 }   # 77
   @{ x = 671.5; y = 712.2 }   # 78
 )
-# Floor tiles occupied by fixed furniture ground contacts only (0-based):
-# desks 11,13,25,53,55,57 and chair/whale feet 20,22,24,62,64,66 (1-based).
+# Floor tiles occupied by fixed furniture ground contacts only. Values below are
+# 0-based indices into PlacementSlots (printed slot numbers 12,14,26,54,56,58 for
+# desks; 21,23,25,63,65,67 for chair/whale feet).
 $script:FixedOccupiedSlots = @(11, 13, 25, 53, 55, 57, 20, 22, 24, 62, 64, 66)
 $script:PropDefs = [ordered]@{
   water_cooler = @{
     id = 'water_cooler'; kind = 'facility'; label = '饮水机'; file = 'props_v32\prop_water_cooler.png'
-    width = 68.0; height = 126.0; pivotX = 34.0; pivotY = 114.0; scale = 1.0; defaultSlot = 8
+    width = 68.0; height = 126.0; pivotX = 34.0; pivotY = 113.0; scale = 1.0; defaultSlot = 8
     interactX = -48.0; interactY = 16.0; drinkLabel = '接水中'; walkLabel = '去接水中'
   }
   coffee_machine = @{
     id = 'coffee_machine'; kind = 'facility'; label = '咖啡机'; file = 'props_v32\prop_coffee_machine.png'
-    width = 94.0; height = 126.0; pivotX = 47.0; pivotY = 114.0; scale = 1.0; defaultSlot = 27
+    width = 94.0; height = 126.0; pivotX = 47.0; pivotY = 113.0; scale = 1.0; defaultSlot = 27
     interactX = -52.0; interactY = 16.0; drinkLabel = '喝咖啡中'; walkLabel = '去喝咖啡'
   }
   christmas_tree = @{
     id = 'christmas_tree'; kind = 'holiday'; theme = 'christmas'; label = '圣诞树'; file = 'props_v32\prop_christmas_tree.png'
-    width = 92.0; height = 134.0; pivotX = 45.0; pivotY = 122.0; scale = 1.0; defaultSlot = 60
+    width = 92.0; height = 134.0; pivotX = 46.0; pivotY = 123.0; scale = 1.0; defaultSlot = 60
   }
   kumquat_tree = @{
     id = 'kumquat_tree'; kind = 'holiday'; theme = 'lunar_new_year'; label = '年橘盆栽'; file = 'props_v32\prop_kumquat_tree.png'
-    width = 94.0; height = 120.0; pivotX = 46.0; pivotY = 108.0; scale = 1.0; defaultSlot = 60
+    width = 94.0; height = 120.0; pivotX = 47.0; pivotY = 109.0; scale = 1.0; defaultSlot = 60
   }
   jack_o_lantern = @{
     id = 'jack_o_lantern'; kind = 'holiday'; theme = 'halloween'; label = '南瓜灯'; file = 'props_v32\prop_jack_o_lantern.png'
-    width = 78.0; height = 70.0; pivotX = 38.0; pivotY = 58.0; scale = 1.0; defaultSlot = 60
+    width = 78.0; height = 70.0; pivotX = 39.0; pivotY = 59.0; scale = 1.0; defaultSlot = 60
   }
   mooncakes_table = @{
     id = 'mooncakes_table'; kind = 'holiday'; theme = 'mid_autumn'; label = '月饼茶几'; file = 'props_v32\prop_mooncakes_table.png'
-    width = 139.0; height = 102.0; pivotX = 69.0; pivotY = 90.0; scale = 1.0; defaultSlot = 60
+    width = 139.0; height = 102.0; pivotX = 69.5; pivotY = 89.0; scale = 1.0; defaultSlot = 60
   }
   rose_bouquet = @{
     id = 'rose_bouquet'; kind = 'holiday'; theme = 'valentine'; label = '玫瑰花瓶'; file = 'props_v32\prop_rose_bouquet.png'
-    width = 92.0; height = 106.0; pivotX = 45.0; pivotY = 94.0; scale = 1.0; defaultSlot = 60
+    width = 92.0; height = 106.0; pivotX = 46.0; pivotY = 93.0; scale = 1.0; defaultSlot = 60
   }
   sakura_bonsai = @{
     id = 'sakura_bonsai'; kind = 'holiday'; theme = 'sakura_spring'; label = '樱花盆景'; file = 'props_v32\prop_sakura_bonsai.png'
-    width = 108.0; height = 116.0; pivotX = 54.0; pivotY = 104.0; scale = 1.0; defaultSlot = 60
+    width = 108.0; height = 116.0; pivotX = 54.0; pivotY = 103.0; scale = 1.0; defaultSlot = 60
   }
 }
 $script:PropOrder = @('water_cooler', 'coffee_machine', 'christmas_tree', 'kumquat_tree', 'jack_o_lantern', 'mooncakes_table', 'rose_bouquet', 'sakura_bonsai')
@@ -735,10 +736,12 @@ function Get-PetNowMs {
 }
 
 function Find-NearestSlot([double]$x, [double]$y) {
+  $occupied = @{}
   foreach ($fo in $script:FixedOccupiedSlots) { $occupied[[int]$fo] = $true }
   $best = -1
   $bestD = [double]::MaxValue
   for ($si = 0; $si -lt $script:PlacementSlots.Count; $si++) {
+    if ($occupied.ContainsKey($si)) { continue }
     $sp = $script:PlacementSlots[$si]
     $dx = [double]$sp.x - $x
     $dy = [double]$sp.y - $y
@@ -750,6 +753,7 @@ function Find-NearestSlot([double]$x, [double]$y) {
 
 function Find-NearestFreeSlot([double]$x, [double]$y, [string]$exceptId) {
   $occupied = @{}
+  foreach ($fo in $script:FixedOccupiedSlots) { $occupied[[int]$fo] = $true }
   foreach ($propId in $script:PropOrder) {
     if ($propId -eq $exceptId) { continue }
     $img = $script:PropImgs[$propId]
@@ -839,22 +843,40 @@ function Update-PropVisual([string]$propId) {
     # Holiday props carry their theme key (e.g. christmas_tree -> 'christmas').
     $visible = ([string]$def.theme -eq [string]$script:ThemeName)
   }
+  $shadow = $null
+  if ($script:PropShadows) { $shadow = $script:PropShadows[$propId] }
   if (-not $visible) {
     $img.Visibility = [System.Windows.Visibility]::Collapsed
+    if ($shadow) { $shadow.Visibility = [System.Windows.Visibility]::Collapsed }
     return
   }
   $pos = $script:PropState[$propId]
   if (-not $pos) { return }
   $sc = [double]$def.scale
-  $left = (([double]$pos.x - [double]$def.pivotX * $sc) - $script:CropX) * $script:S
-  $top = (([double]$pos.y - [double]$def.pivotY * $sc) - $script:CropY) * $script:S
+  # Round to whole WPF device-independent pixels so HighQuality resampling keeps
+  # the bottom edge sharp (Canvas DIPs are quarter-native-pixel units here).
+  $left = [Math]::Round((([double]$pos.x - [double]$def.pivotX * $sc) - $script:CropX) * $script:S)
+  $top = [Math]::Round((([double]$pos.y - [double]$def.pivotY * $sc) - $script:CropY) * $script:S)
   Set-ImagePosition $img $left $top
   # Mirror horizontally around the sprite centre; pivots are exactly centred,
   # so the ground anchor and hit box stay in the same tile.
   if ([bool]$pos.flip -and $script:PropFlipX) { $img.RenderTransform = $script:PropFlipX }
   else { $img.RenderTransform = [System.Windows.Media.Transform]::Identity }
-  [System.Windows.Controls.Panel]::SetZIndex($img, [int][Math]::Round([double]$pos.y))
+  $z = [int][Math]::Round([double]$pos.y)
+  [System.Windows.Controls.Panel]::SetZIndex($img, $z)
   $img.Visibility = [System.Windows.Visibility]::Visible
+  # Soft contact shadow on the floor tile directly under the ground anchor;
+  # drawn one Z level behind its prop so high-res props visually sit on tiles.
+  if ($shadow) {
+    $sw = [Math]::Max(8.0, [Math]::Round([double]$def.width * $sc * $script:S * 0.72, 1))
+    $shH = [Math]::Max(4.0, [Math]::Round($sw * 0.32, 1))
+    $sLeft = [Math]::Round((([double]$pos.x - [double]$script:CropX) * $script:S) - $sw / 2.0)
+    $sTop = [Math]::Round((([double]$pos.y - 2.0 - [double]$script:CropY) * $script:S) - $shH / 2.0)
+    [System.Windows.Controls.Canvas]::SetLeft($shadow, $sLeft)
+    [System.Windows.Controls.Canvas]::SetTop($shadow, $sTop)
+    [System.Windows.Controls.Panel]::SetZIndex($shadow, $z - 1)
+    $shadow.Visibility = [System.Windows.Visibility]::Visible
+  }
 }
 
 function Update-PropVisuals {
@@ -916,6 +938,7 @@ function Resolve-PropCollisions {
   # prop) can occupy the same tile at once. Earlier props win; a later holiday
   # prop pushed off its saved tile is moved to the nearest free tile.
   $used = @{}
+  foreach ($fo in $script:FixedOccupiedSlots) { $used[[int]$fo] = $true }
   foreach ($propId in $script:PropOrder) {
     $def = $script:PropDefs[$propId]
     $st = $script:PropState[$propId]
@@ -952,6 +975,7 @@ function Resolve-PropCollisions {
 function Initialize-Props {
   $script:PropState = @{}
   $script:PropImgs = @{}
+  $script:PropShadows = @{}
   $savedProps = $null
   try {
     if (Test-Path -LiteralPath $script:PropPosFile) {
@@ -1012,6 +1036,13 @@ function Initialize-Props {
     $pimg.Visibility = [System.Windows.Visibility]::Collapsed
     [void]$canvas.Children.Add($pimg)
     $script:PropImgs[$propId] = $pimg
+    $shadow = New-Object System.Windows.Shapes.Ellipse
+    $shadow.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(88, 8, 13, 20))
+    $shadow.StrokeThickness = 0.0
+    $shadow.IsHitTestVisible = $false
+    $shadow.Visibility = [System.Windows.Visibility]::Collapsed
+    [void]$canvas.Children.Add($shadow)
+    $script:PropShadows[$propId] = $shadow
   }
   Resolve-PropCollisions
   Update-PropVisuals
