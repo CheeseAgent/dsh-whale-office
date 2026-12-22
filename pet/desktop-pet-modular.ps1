@@ -706,6 +706,17 @@ function Set-PetThemeChoice([string]$choice) {
     $script:ThemeName = $resolved
     $script:BgPath = $path
     $script:BgImage.Source = $sheet
+    # Refresh the click-through alpha bitmap together with the visible room.
+    try {
+      $hs = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+      try {
+        $hb = New-Object System.Drawing.Bitmap($hs)
+        try { $newHit = New-Object System.Drawing.Bitmap($hb) } finally { $hb.Dispose() }
+      } finally { $hs.Close() }
+      $oldHit = $script:BgHitBitmap
+      $script:BgHitBitmap = $newHit
+      if ($oldHit) { try { $oldHit.Dispose() } catch { } }
+    } catch { Write-PetLog "theme hit bitmap refresh failed: $($_.Exception.Message)" }
     # v3.1: holiday props follow the active theme; resolve a tile clash if a
     # facility was parked on this theme's saved holiday tile.
     Resolve-PropCollisions
@@ -862,8 +873,12 @@ function Set-DecorMode([bool]$on) {
     $script:SlotTarget = -1
   }
   if ($script:DecorMenuItem) {
-    if ($script:DecorMode) { $script:DecorMenuItem.Header = '* 完成装修' }
-    else { $script:DecorMenuItem.Header = '  装修模式' }
+    if ($script:DecorMode) { $script:DecorMenuItem.Header = '完成装修' }
+    else { $script:DecorMenuItem.Header = '装修模式' }
+  }
+  if ($script:ResetPropsMenuItem) {
+    if ($script:DecorMode) { $script:ResetPropsMenuItem.Visibility = [System.Windows.Visibility]::Visible }
+    else { $script:ResetPropsMenuItem.Visibility = [System.Windows.Visibility]::Collapsed }
   }
   Update-SlotVisuals
   Write-PetLog "decor mode=$($script:DecorMode)"
@@ -1142,7 +1157,7 @@ function Initialize-Props {
   $hintBorder.IsHitTestVisible = $false
   $hintBorder.Visibility = [System.Windows.Visibility]::Collapsed
   $hintText = New-Object System.Windows.Controls.TextBlock
-  $hintText.Text = '装修模式：拖到格子 · 点摆件翻转'
+  $hintText.Text = '装修模式：拖动摆放到格位 · 单击摆件翻转 · 右键或 Esc 完成'
   $hintText.Foreground = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(196, 246, 236))
   $hintText.FontFamily = if ($script:UiFont) { $script:UiFont } else { New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI') }
   $hintText.FontSize = 10.0
@@ -1188,11 +1203,32 @@ function Load-Position {
       $saved = [System.IO.File]::ReadAllText($script:PosFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
       $left = [double]$saved.left
       $top = [double]$saved.top
-      $vl = [System.Windows.SystemParameters]::VirtualScreenLeft
-      $vt = [System.Windows.SystemParameters]::VirtualScreenTop
-      $vr = $vl + [System.Windows.SystemParameters]::VirtualScreenWidth
-      $vb = $vt + [System.Windows.SystemParameters]::VirtualScreenHeight
-      if ($left -ge ($vl - 20.0) -and $top -ge ($vt - 20.0) -and $left -le ($vr - 60.0) -and $top -le ($vb - 40.0)) {
+      # Require the saved window centre to lie on a real monitor's working area.
+      # A plain union-of-all-screens bound would wrongly accept dead corners
+      # between differently sized/offset monitors or after a secondary screen
+      # was unplugged.
+      $valid = $false
+      try {
+        Add-Type -AssemblyName System.Windows.Forms
+        $scale = 1.0
+        try {
+          $pW = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width
+          $dW = [double][System.Windows.SystemParameters]::PrimaryScreenWidth
+          if ($pW -gt 0 -and $dW -gt 0) { $scale = [double]$pW / $dW }
+        } catch { }
+        if ($scale -le 0.1) { $scale = 1.0 }
+        $cx = $left + [double]$script:W / 2.0
+        $cy = $top + [double]$script:H / 2.0
+        foreach ($scr in [System.Windows.Forms.Screen]::AllScreens) {
+          $wa = $scr.WorkingArea
+          $sl = [double]$wa.Left / $scale
+          $st = [double]$wa.Top / $scale
+          $sr = [double]$wa.Right / $scale
+          $sb = [double]$wa.Bottom / $scale
+          if ($cx -ge $sl -and $cx -le $sr -and $cy -ge $st -and $cy -le $sb) { $valid = $true; break }
+        }
+      } catch { $valid = $false }
+      if ($valid) {
         return @{ Left = $left; Top = $top }
       }
     }
@@ -1267,6 +1303,7 @@ function Test-InteractivePoint([double]$x, [double]$y) {
   foreach ($hb in $script:HitBoxes) {
     if ($x -ge $hb.L -and $x -le ($hb.L + $hb.W) -and $y -ge $hb.T -and $y -le ($hb.T + $hb.H)) { return $true }
   }
+  try { if (Get-PropAtPoint (New-Object System.Windows.Point($x, $y))) { return $true } } catch { }
   try {
     $bx = [int][Math]::Floor($x / $script:W * $script:CropW)
     $by = [int][Math]::Floor($y / $script:H * $script:CropH)
@@ -2342,7 +2379,12 @@ function Update-AmbientLife([double]$now) {
       # v3.2 high-res water cooler: sprite is 68x126 pivot(34,114); bottle/spout
       # is near local (32..44, 42..70) -> keep the bubble over the cooler body
       # (was +10,-80 which rendered beside/outside the new sprite silhouette).
-      if ($waterPos) { $cx = [double]$waterPos.x - 2.0; $cy = [double]$waterPos.y - 68.0 }
+      if ($waterPos) {
+        $cx = [double]$waterPos.x - 2.0
+        $cy = [double]$waterPos.y - 68.0
+        # Bubble must draw in front of the cooler, not behind the sprite.
+        [System.Windows.Controls.Panel]::SetZIndex($script:AmbientBubbleImg, [int][Math]::Round([double]$waterPos.y) + 1)
+      }
       $cy = $cy + [Math]::Sin($now / 780.0) * 5.0
       [System.Windows.Controls.Canvas]::SetLeft($script:AmbientBubbleImg, (($cx - [double]$script:CropX) * [double]$script:S) - 7.0)
       [System.Windows.Controls.Canvas]::SetTop($script:AmbientBubbleImg, (($cy - [double]$script:CropY) * [double]$script:S) - 7.0)
@@ -2867,6 +2909,19 @@ function Update-Tooltip {
     return
   }
   $point = [System.Windows.Input.Mouse]::GetPosition($script:Window)
+  # 装修模式：hovering a prop explains its controls.
+  if ($script:DecorMode) {
+    $hp = ''
+    try { $hp = Get-PropAtPoint $point } catch { }
+    if ($hp) {
+      $hdef = $script:PropDefs[$hp]
+      $hname = if ($hdef -and $hdef.label) { [string]$hdef.label } else { '摆件' }
+      $ptext = "$hname：拖动移动 · 单击翻转"
+      if ($script:TipText.Text -ne $ptext) { $script:TipText.Text = $ptext }
+      if ($script:TipBorder.Visibility -ne [System.Windows.Visibility]::Visible) { $script:TipBorder.Visibility = [System.Windows.Visibility]::Visible }
+      return
+    }
+  }
   $hover = Get-HoverSeat $point
   if ($hover -lt 0) {
     if ($script:TipText.Text -ne '') {
@@ -2877,7 +2932,22 @@ function Update-Tooltip {
   }
   $seat = $script:Seats[$hover]
   $item = $script:SessionById[$seat.id]
-  $status = if ($seat.phase -eq 'in') { '赶来中' } elseif ($seat.phase -eq 'linger') { '玩一会儿' } else { $script:StatusLabels[[string]$item.state] }
+  $status = ''
+  $phase = [string]$seat.phase
+  if ($phase -eq 'in') { $status = '赶来中' }
+  elseif ($phase -eq 'linger') { $status = '玩一会儿' }
+  elseif ($phase -eq 'away') {
+    $trip = $script:IdleTrips[$hover]
+    if ($trip) {
+      if ($trip.stayLabel) { $status = [string]$trip.stayLabel }
+      elseif ([string]$trip.activity -eq 'drink_water') { $status = '去接水中' }
+      elseif ([string]$trip.activity -eq 'drink_coffee') { $status = '去喝咖啡' }
+      else { $status = '溜达中' }
+    }
+    if (-not $status) { $status = '离席中' }
+  } else {
+    $status = [string]$script:StatusLabels[[string]$item.state]
+  }
   if (-not $status) { $status = '空闲' }
   $title = if ($item.title) { [string]$item.title } else { '未命名会话' }
   $text = "$status · $title"
@@ -3693,7 +3763,7 @@ try {
   $menuDecor = New-Object System.Windows.Controls.MenuItem
   if ($script:UiFont) { $menuDecor.FontFamily = $script:UiFont }
   if ($script:MenuTemplate) { $menuDecor.Template = $script:MenuTemplate }
-  $menuDecor.Header = '  装修模式'
+  $menuDecor.Header = '装修模式'
   $menuDecor.Add_Click({ Set-DecorMode (-not $script:DecorMode) })
   $script:DecorMenuItem = $menuDecor
   [void]$menu.Items.Add($menuDecor)
@@ -3701,7 +3771,9 @@ try {
   if ($script:UiFont) { $menuResetProps.FontFamily = $script:UiFont }
   if ($script:MenuTemplate) { $menuResetProps.Template = $script:MenuTemplate }
   $menuResetProps.Header = '摆件归位'
+  $menuResetProps.Visibility = [System.Windows.Visibility]::Collapsed
   $menuResetProps.Add_Click({ Reset-PropPositions })
+  $script:ResetPropsMenuItem = $menuResetProps
   [void]$menu.Items.Add($menuResetProps)
   $menuBack = New-Object System.Windows.Controls.MenuItem
   if ($script:UiFont) { $menuBack.FontFamily = $script:UiFont }
@@ -3733,21 +3805,32 @@ try {
     $script:PropDragId = ''
     $script:PropDragging = $false
     try {
-      # v3.0: grabbing a visible prop drags only that prop; everywhere else
-      # keeps dragging the whole pet window or clicking a whale seat.
-      $hitProp = Get-PropAtPoint $local
-      if ($hitProp) {
-        $script:PropDragId = $hitProp
-        $pp = $script:PropState[$hitProp]
-        $nx = ($local.X / $script:S) + $script:CropX
-        $ny = ($local.Y / $script:S) + $script:CropY
-        $script:PropDragOffX = $nx - [double]$pp.x
-        $script:PropDragOffY = $ny - [double]$pp.y
+      # Only 装修模式 captures a pressed prop. In normal mode props must never
+      # swallow the press: dragging over one moves the whole pet window and a
+      # plain click falls through to the whale seat behind it.
+      if ($script:DecorMode) {
+        $hitProp = Get-PropAtPoint $local
+        if ($hitProp) {
+          $script:PropDragId = $hitProp
+          $pp = $script:PropState[$hitProp]
+          $nx = ($local.X / $script:S) + $script:CropX
+          $ny = ($local.Y / $script:S) + $script:CropY
+          $script:PropDragOffX = $nx - [double]$pp.x
+          $script:PropDragOffY = $ny - [double]$pp.y
+        }
       }
     } catch { }
     [void][System.Windows.Input.Mouse]::Capture($script:Window)
     if ($script:TipBorder) { $script:TipBorder.Visibility = [System.Windows.Visibility]::Collapsed }
     $e.Handled = $true
+  })
+
+  $window.Add_KeyDown({
+    param($s, $e)
+    if ($e.Key -eq [System.Windows.Input.Key]::Escape -and $script:DecorMode) {
+      Set-DecorMode $false
+      $e.Handled = $true
+    }
   })
 
   $window.Add_MouseMove({
@@ -3764,9 +3847,7 @@ try {
     }
     $local = $e.GetPosition($script:Window)
     if ($script:PropDragId) {
-      # Props only move inside 装修模式; in normal mode grabbing a prop does
-      # nothing (and never starts a window drag or opens a whale behind it).
-      if (-not $script:DecorMode) { $e.Handled = $true; return }
+      # PropDragId is only ever set inside 装修模式 (see MouseLeftButtonDown).
       $dragId = [string]$script:PropDragId
       $nx = ($local.X / $script:S) + $script:CropX
       $ny = ($local.Y / $script:S) + $script:CropY
@@ -3975,11 +4056,18 @@ try {
     $trayShow.Text = '显示鲸鱼工位'
     if ($trayFont) { $trayShow.Font = $trayFont }
     $trayShow.Add_Click({ Show-PetFromTray })
+    $trayBack = New-Object System.Windows.Forms.ToolStripMenuItem
+    $trayBack.Text = '回到右下角'
+    if ($trayFont) { $trayBack.Font = $trayFont }
+    $trayBack.Add_Click({ Reset-PetPosition; Show-PetFromTray })
+    $traySep = New-Object System.Windows.Forms.ToolStripSeparator
     $trayExit = New-Object System.Windows.Forms.ToolStripMenuItem
     $trayExit.Text = '退出桌宠（彻底）'
     if ($trayFont) { $trayExit.Font = $trayFont }
     $trayExit.Add_Click({ Close-Pet })
     [void]$trayMenu.Items.Add($trayShow)
+    [void]$trayMenu.Items.Add($trayBack)
+    [void]$trayMenu.Items.Add($traySep)
     [void]$trayMenu.Items.Add($trayExit)
     $tray.ContextMenuStrip = $trayMenu
     $tray.Add_MouseClick({
