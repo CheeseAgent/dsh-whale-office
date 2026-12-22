@@ -2,11 +2,15 @@
  * Host half of the whale-office bundle: hosts the localhost bridge used by the
  * Web half (live Session state in, "open Session" commands out) and launches
  * the always-on-top, borderless desktop-pet window outside the DSH window.
- * (v2.0.0 assets: default + Christmas / Lunar New Year / Halloween offices,
- * v2.1.0 assets: off-duty whale personalities, full sub-whale enter/done/exit
- * lifecycle, seventh-session eviction priorities and a +N queue badge,
+ * (v3.0.0 assets: seven offices - default plus Christmas / Lunar New Year /
+ * Halloween / Mid-Autumn / Valentine / Sakura spring - 11 session-hashed hats
+ * plus bare-headed, eight draggable props (water cooler, coffee machine and
+ * six theme-bound holiday props) sharing ground-anchor Y depth with whales,
+ * dynamic water/coffee stand points, off-duty whale personalities, full
+ * sub-whale enter/done/exit lifecycle, seventh-session eviction priorities
+ * and a +N queue badge,
  * a per-pixel-alpha layered window for smooth anti-aliased office edges,
- * nine hat styles (including going bare-headed) that follow each whale frame's measured head bob/sway,
+ * hat styles that follow each whale frame's measured head bob/sway,
  * sub-agent baby whales with laptops, standalone empty
  * chairs, animated monitor overlays and the three-frame sliding glass door.
  * The sprite flips to face its walking direction, desks are hash-assigned, and

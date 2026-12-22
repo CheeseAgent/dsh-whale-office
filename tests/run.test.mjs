@@ -296,30 +296,53 @@ function pngSize(relPath) {
 
 test('assets: sprite sheets and background cutouts have expected dimensions', () => {
   assert.deepEqual(pngSize('pet/whale_spritesheet.png'), { width: 240, height: 240 });
-  assert.deepEqual(pngSize('pet/hats_spritesheet.png'), { width: 320, height: 40 });
+  assert.deepEqual(pngSize('pet/hats_spritesheet.png'), { width: 440, height: 40 });
   assert.deepEqual(pngSize('pet/whale_idle_spritesheet.png'), { width: 160, height: 120 });
   assert.deepEqual(pngSize('pet/sub_whale_spritesheet.png'), { width: 112, height: 96 });
   assert.deepEqual(pngSize('pet/whale_idle_extra_spritesheet.png'), { width: 160, height: 160 });
   assert.deepEqual(pngSize('pet/whale_seated_fidget_spritesheet.png'), { width: 160, height: 120 });
   assert.deepEqual(pngSize('pet/effects_extra_spritesheet.png'), { width: 128, height: 16 });
   assert.deepEqual(pngSize('pet/office_ambient_extras.png'), { width: 64, height: 16 });
-  for (const name of ['office_bg_cutout.png', 'office_bg_christmas_cutout.png', 'office_bg_lunar_new_year_cutout.png', 'office_bg_halloween_cutout.png']) {
+  for (const name of ['office_bg_cutout.png', 'office_bg_christmas_cutout.png', 'office_bg_lunar_new_year_cutout.png', 'office_bg_halloween_cutout.png', 'office_bg_mid_autumn_cutout.png', 'office_bg_valentine_cutout.png', 'office_bg_sakura_spring_cutout.png']) {
     assert.deepEqual(pngSize(`pet/${name}`), { width: 940, height: 688 }, name);
   }
+  const props = {
+    'props/prop_water_cooler.png': { width: 36, height: 52 },
+    'props/prop_coffee_machine.png': { width: 42, height: 52 },
+    'props/prop_christmas_tree.png': { width: 38, height: 50 },
+    'props/prop_kumquat_tree.png': { width: 34, height: 46 },
+    'props/prop_jack_o_lantern.png': { width: 34, height: 34 },
+    'props/prop_mooncakes_table.png': { width: 40, height: 38 },
+    'props/prop_rose_bouquet.png': { width: 34, height: 42 },
+    'props/prop_sakura_bonsai.png': { width: 38, height: 46 },
+  };
+  for (const [name, size] of Object.entries(props)) assert.deepEqual(pngSize(`pet/${name}`), size, name);
 });
 
-test('assets: lib/assets exposes all 16 shipped PNGs with unique hashed names (v2.2 expansion + holiday bg v2.4)', () => {
+test('assets: lib/assets exposes all 27 shipped PNGs with unique hashed names (v3.1: 19 originals + 8 isometric props)', () => {
   const files = fs.readdirSync(path.join(ROOT, 'lib/assets')).filter(x => x.endsWith('.png'));
-  assert.equal(files.length, 16);
-  assert.equal(new Set(files.map(x => x.replace(/-[0-9a-f]{12}\.png$/, ''))).size, 16);
+  assert.equal(files.length, 27);
+  assert.equal(new Set(files.map(x => x.replace(/-[0-9a-f]{12}\.png$/, ''))).size, 27);
   assert.ok(files.some(x => x.startsWith('whale_idle_spritesheet-')));
   assert.ok(files.some(x => x.startsWith('sub_whale_spritesheet-a18b709cc047')));
   assert.ok(files.includes('whale_idle_extra_spritesheet-961aa1258c89.png'));
   assert.ok(files.includes('whale_seated_fidget_spritesheet-0a35acd6bb00.png'));
   assert.ok(files.includes('effects_extra_spritesheet-d72808b7391b.png'));
   assert.ok(files.includes('office_ambient_extras-33428bdec269.png'));
-  assert.ok(files.includes('office_bg_christmas-aa6d9432640b.png'));
-  assert.ok(files.includes('office_bg_lunar_new_year-09c1f9eac88f.png'));
+  for (const name of [
+    'hats_spritesheet-6244e5419928.png',
+    'office_bg-bdaeaad8d543.png', 'office_bg_christmas-8e651f64f634.png', 'office_bg_lunar_new_year-d7e839159e10.png', 'office_bg_halloween-1512fdf81d09.png',
+    'office_bg_mid_autumn-2e6b219e2b13.png', 'office_bg_valentine-b204a02b2849.png', 'office_bg_sakura_spring-3e2fbe2370c9.png',
+    'prop_water_cooler-05efc3f634c9.png', 'prop_coffee_machine-b46705e277f1.png', 'prop_christmas_tree-c7f9ff492fec.png', 'prop_kumquat_tree-686bed403edb.png',
+    'prop_jack_o_lantern-f1daea87bafe.png', 'prop_mooncakes_table-df34f296ca86.png', 'prop_rose_bouquet-e1f68b42c6d0.png', 'prop_sakura_bonsai-84984a7eecd4.png',
+  ]) assert.ok(files.includes(name), 'missing ' + name);
+  // Old v2.4 hashed backgrounds and the 8-hat sheet were replaced by v3.0 revisions.
+  assert.ok(!files.includes('office_bg_christmas-aa6d9432640b.png'));
+  assert.ok(!files.includes('office_bg_lunar_new_year-09c1f9eac88f.png'));
+  assert.ok(!files.includes('hats_spritesheet-f37e7c2d32a9.png'));
+  // The flat v3.0 prop hashes were replaced by the isometric v3.1 redraw.
+  assert.ok(!files.includes('prop_water_cooler-dffd3438fc0b.png'));
+  assert.ok(!files.includes('prop_coffee_machine-168fdc5f12f3.png'));
 });
 
 test('pet script: UTF-8 BOM preserved and v2.1 sub-whale lifecycle constants exist', () => {
@@ -329,8 +352,66 @@ test('pet script: UTF-8 BOM preserved and v2.1 sub-whale lifecycle constants exi
   assert.match(text, /SubDoneMs\s*=\s*1500\.0/);
   assert.match(text, /SubEnterSpeed\s*=\s*280\.0/);
   assert.match(text, /SubExitSpeed\s*=\s*180\.0/);
-  assert.match(text, /% 9/);
+  assert.match(text, /% 12/);
+  assert.match(text, /for \(\$f = 0; \$f -lt 11; \$f\+\+\)/);
+  assert.match(text, /'rabbit_ears', 'heart_band', 'sakura_pin'/);
   assert.match(text, /exit_run\s+= @\{ row = 3; col_start = 0; frames = 4; fps = 8\.0 \}/);
+});
+
+test('v3.1 deco props & themes: seven themes, 14 user-picked floor slots, 8 deco props, mirror flip and dynamic stand points', () => {
+  const text = fs.readFileSync(path.join(ROOT, 'pet/desktop-pet.ps1'), 'utf8');
+  for (const theme of ['mid_autumn', 'valentine', 'sakura_spring']) {
+    assert.ok(text.includes(`${theme}     = 'office_bg_${theme}_cutout.png'`) || text.includes(`office_bg_${theme}_cutout.png`), 'missing theme file ' + theme);
+  }
+  for (const prop of ['water_cooler', 'coffee_machine', 'christmas_tree', 'kumquat_tree', 'jack_o_lantern', 'mooncakes_table', 'rose_bouquet', 'sakura_bonsai']) {
+    assert.ok(text.includes(`${prop} = @{`), 'missing prop def ' + prop);
+  }
+  assert.match(text, /width = 36\.0; height = 52\.0; pivotX = 18\.0; pivotY = 45\.0; scale = 2\.9; defaultSlot = 5/);
+  assert.match(text, /width = 42\.0; height = 52\.0; pivotX = 21\.0; pivotY = 45\.0; scale = 3\.0; defaultSlot = 2/);
+  assert.match(text, /interactX = -48\.0; interactY = 16\.0/);
+  assert.match(text, /interactX = -52\.0; interactY = 16\.0/);
+  // Authored by 起司 from the numbered 81-tile floor map (red-marked tiles).
+  for (const slot of [[660, 271], [607, 297], [342, 427], [289, 453], [236, 479], [1084, 479], [289, 505], [342, 531], [395, 557], [448, 583], [501, 609], [554, 635], [607, 661], [660, 687]]) {
+    assert.ok(text.includes(`x = ${slot[0]}.0; y = ${slot[1]}.0`), 'missing placement slot ' + slot.join(','));
+  }
+  // Tiles she did not mark stay out (no heuristic re-adding).
+  for (const bad of [[554, 323], [819, 505], [607, 401], [872, 531], [713, 453], [978, 531]]) {
+    assert.ok(!text.includes(`x = ${bad[0]}.0; y = ${bad[1]}.0`), 'unselected tile should not be a placement slot: ' + bad.join(','));
+  }
+  // #4 (554,323) sits on the wall/door-frame skirting, not visible floor:
+  // the coffee machine there floated, so it was dropped from the list too.
+  assert.ok(!text.includes('x = 554.0; y = 323.0'), 'map #4 (wall/door-frame edge) must not be a placement slot');
+  // #53 (1031,505), the cell in front of the water cooler, was removed on
+  // 起司's request: coffee machine there made the two facilities fight.
+  assert.ok(!text.includes('x = 1031.0; y = 505.0'), 'map #53 in front of water cooler must not be a placement slot');
+  for (const hidden of ['x = 289.0; y = 453.0', 'x = 1084.0; y = 479.0']) {
+    assert.ok(text.includes(hidden), 'water/holiday default tile must remain a placement slot: ' + hidden);
+  }
+  // WPF Polygon points must sit in the 0..26.5 x 0..13 local box. Points
+  // centred on (0,0) made Canvas subtract the half-size twice, shifting every
+  // rendered tile by one isometric step (-53,-26 native px) up-left.
+  const polyBlock = text.slice(text.indexOf('$poly = New-Object System.Windows.Shapes.Polygon'), text.indexOf('$script:SlotShapes += $poly'));
+  assert.ok(polyBlock.includes('Point(13.25, 0.0)'), 'slot polygon top vertex must be local (13.25, 0)');
+  assert.ok(polyBlock.includes('Point(26.5, 6.5)'), 'slot polygon right vertex must be local (26.5, 6.5)');
+  assert.ok(polyBlock.includes('Point(13.25, 13.0)'), 'slot polygon bottom vertex must be local (13.25, 13)');
+  assert.ok(polyBlock.includes('Point(0.0, 6.5)'), 'slot polygon left vertex must be local (0, 6.5)');
+  assert.ok(!polyBlock.includes('Point(-13.25') && !polyBlock.includes('Point(0.0, -6.5)'), 'slot polygon points must not be centred on the origin');
+  assert.ok(polyBlock.includes('SetLeft($poly, $cx - 13.25)') && polyBlock.includes('SetTop($poly, $cy - 6.5)'), 'slot polygon Canvas offset must be centre minus half size');
+  assert.match(text, /function Find-NearestSlot/);
+  assert.match(text, /function Find-NearestFreeSlot/);
+  assert.match(text, /function Update-SlotVisuals/);
+  assert.match(text, /function Set-DecorMode/);
+  assert.match(text, /function Resolve-PropCollisions/);
+  assert.match(text, /装修模式/);
+  assert.match(text, /DebugDecorMode/);
+  assert.match(text, /PropFlipX/);
+  assert.match(text, /\$propSlot\.flip = -not \[bool\]\$propSlot\.flip/);
+  assert.ok(!text.includes('function Clamp-PropPosition'), 'old free-floating clamp should be gone');
+  assert.match(text, /function Get-IdleDrinkRoute/);
+  assert.match(text, /function Sync-IdleDrinkTrips/);
+  assert.match(text, /function Get-PropAtPoint/);
+  assert.match(text, /function Reset-PropPositions/);
+  assert.match(text, /摆件归位/);
 });
 
 test('v3.0 aux: pixel font (OFL) and floor-safe idle network with chat spots are shipped', () => {

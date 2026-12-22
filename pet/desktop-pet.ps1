@@ -8,9 +8,10 @@
   [string]$DebugRenderPath = '',
   [switch]$DebugTravel,
   [double]$DebugLeaveAtMs = -1.0,
-  [double]$DebugNowMs = -1.0,
+[double]$DebugNowMs = -1.0,
 [double]$DebugIdleAfterMs = -1.0,
-[string]$DebugIdleWorkingIds = ''
+[string]$DebugIdleWorkingIds = '',
+[switch]$DebugDecorMode
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,15 +47,19 @@ $script:ThemeFiles = @{
   christmas      = 'office_bg_christmas_cutout.png'
   lunar_new_year = 'office_bg_lunar_new_year_cutout.png'
   halloween      = 'office_bg_halloween_cutout.png'
+  mid_autumn     = 'office_bg_mid_autumn_cutout.png'
+  valentine      = 'office_bg_valentine_cutout.png'
+  sakura_spring  = 'office_bg_sakura_spring_cutout.png'
 }
-$script:ThemeLabels = @{ auto = '自动（按节日）'; default = '默认'; christmas = '圣诞'; lunar_new_year = '春节'; halloween = '万圣节' }
+$script:ThemeLabels = @{ auto = '自动（按节日）'; default = '默认'; christmas = '圣诞'; lunar_new_year = '春节'; halloween = '万圣节'; mid_autumn = '中秋'; valentine = '情人节'; sakura_spring = '樱花春日' }
 $script:ThemePrefFile = Join-Path $env:LOCALAPPDATA 'dsh-whale-pet\theme.txt'
 $script:ThemeChoice = 'auto'
 $script:ThemeName = 'default'
 
-# v2.0 hats: 8 session-hashed 40x40 frames in a 320x40 strip.
-# The 9th "hat" is going bare-headed: no hat is also a valid style.
-$script:HatNames = @('santa', 'lunar_cap', 'witch', 'crown', 'propeller', 'hard_hat', 'chef', 'sprout', 'none')
+# v3.0 hats: 11 session-hashed 40x40 frames in a 440x40 strip (rabbit_ears,
+# heart_band and sakura_pin added).  Going bare-headed ("none") stays valid
+# as the 12th style so the old no-hat look is not lost.
+$script:HatNames = @('santa', 'lunar_cap', 'witch', 'crown', 'propeller', 'hard_hat', 'chef', 'sprout', 'rabbit_ears', 'heart_band', 'sakura_pin', 'none')
 $script:HatOffsets = @{
   enter_run        = @(0, 14)
   typing           = @(4, -2)
@@ -275,9 +280,111 @@ $script:NapSpots = @(
   @{ x = 965.0; y = 530.0 }, @{ x = 575.0; y = 388.0 }, @{ x = 850.0; y = 540.0 }
 )
 
+# v3.1 deco props (Gemini asset pack 3.1.0). Props no longer float freely: each
+# one sits on an isometric floor tile from PlacementSlots. The slot list is
+# AUTHORED BY THE USER (起司) from the numbered 81-tile floor map
+# (deliverables/whale-floor-picker, 2026-12-21): she marked 16 tiles as the
+# real furniture-placement floor, then removed map #53 (1031,505) because it
+# is right in front of the water cooler and the two facilities fought there.
+# Map #4 (554,323) was also dropped: its diamond sits on the wall skirting /
+# door-frame edge rather than visible floor, so the coffee machine drawn at
+# its anchor looked like it was floating against the wall/door. Coffee now
+# defaults to #22 (342,427) on the visible left-wall floor next to the tree.
+# Mapping: slot index -> floor-map id:
+#   0->1  (660,271)   1->2  (607,297)   2->22 (342,427) [coffee default]
+#   3->29 (289,453) [holiday default]   4->37 (236,479)
+#   5->45 (1084,479) [water default]    6->46 (289,505)
+#   7->54 (342,531)   8->61 (395,557)   9->67 (448,583)
+#  10->72 (501,609)  11->76 (554,635)  12->79 (607,661)
+#  13->81 (660,687)
+# Do not "improve" this list by heuristics: she explicitly chose it. Tiles
+# #1/#2 sit behind the top-row desk, which is still baked into the v3.1
+# background, so props placed there currently draw in front of that desk
+# (perspective limitation); the fix needs Gemini to deliver the desk as a
+# separate cutout layer (planned for the next asset round). Coordinates are
+# native canvas pixels for the tile centre = the sprite ground anchor; the
+# sprite is drawn at native_render_scale x and sorted against whales by
+# ground-anchor Y. Horizontal pivots are exactly half the sprite width, so a
+# mirror flip (flip=true) keeps the anchor in the same tile.
+$script:PlacementSlots = @(
+  @{ x = 660.0; y = 271.0 }    # 0  map #1   top wall, behind top desk
+  @{ x = 607.0; y = 297.0 }    # 1  map #2   top wall, behind top desk
+  @{ x = 342.0; y = 427.0 }    # 2  map #22  left wall floor (coffee default, grounded)
+  @{ x = 289.0; y = 453.0 }    # 3  map #29  left wall corner (holiday default)
+  @{ x = 236.0; y = 479.0 }    # 4  map #37  left boundary
+  @{ x = 1084.0; y = 479.0 }   # 5  map #45  right wall corner (water default)
+  @{ x = 289.0; y = 505.0 }    # 6  map #46  left boundary
+  @{ x = 342.0; y = 531.0 }    # 7  map #54  left-lower boundary
+  @{ x = 395.0; y = 557.0 }    # 8  map #61  left-lower boundary
+  @{ x = 448.0; y = 583.0 }    # 9  map #67  left-lower boundary
+  @{ x = 501.0; y = 609.0 }    # 10 map #72  left-lower boundary
+  @{ x = 554.0; y = 635.0 }    # 11 map #76  left-lower boundary
+  @{ x = 607.0; y = 661.0 }    # 12 map #79  left-lower boundary
+  @{ x = 660.0; y = 687.0 }    # 13 map #81  bottom corner
+)
+$script:PropDefs = [ordered]@{
+  water_cooler = @{
+    id = 'water_cooler'; kind = 'facility'; label = '饮水机'; file = 'props\prop_water_cooler.png'
+    width = 36.0; height = 52.0; pivotX = 18.0; pivotY = 45.0; scale = 2.9; defaultSlot = 5
+    interactX = -48.0; interactY = 16.0; drinkLabel = '接水中'; walkLabel = '去接水中'
+  }
+  coffee_machine = @{
+    id = 'coffee_machine'; kind = 'facility'; label = '咖啡机'; file = 'props\prop_coffee_machine.png'
+    width = 42.0; height = 52.0; pivotX = 21.0; pivotY = 45.0; scale = 3.0; defaultSlot = 2
+    interactX = -52.0; interactY = 16.0; drinkLabel = '喝咖啡中'; walkLabel = '去喝咖啡'
+  }
+  christmas_tree = @{
+    id = 'christmas_tree'; kind = 'holiday'; theme = 'christmas'; label = '圣诞树'; file = 'props\prop_christmas_tree.png'
+    width = 38.0; height = 50.0; pivotX = 19.0; pivotY = 44.0; scale = 3.0; defaultSlot = 3
+  }
+  kumquat_tree = @{
+    id = 'kumquat_tree'; kind = 'holiday'; theme = 'lunar_new_year'; label = '年橘盆栽'; file = 'props\prop_kumquat_tree.png'
+    width = 34.0; height = 46.0; pivotX = 17.0; pivotY = 40.0; scale = 3.0; defaultSlot = 3
+  }
+  jack_o_lantern = @{
+    id = 'jack_o_lantern'; kind = 'holiday'; theme = 'halloween'; label = '南瓜灯'; file = 'props\prop_jack_o_lantern.png'
+    width = 34.0; height = 34.0; pivotX = 17.0; pivotY = 28.0; scale = 2.8; defaultSlot = 3
+  }
+  mooncakes_table = @{
+    id = 'mooncakes_table'; kind = 'holiday'; theme = 'mid_autumn'; label = '月饼茶几'; file = 'props\prop_mooncakes_table.png'
+    width = 40.0; height = 38.0; pivotX = 20.0; pivotY = 32.0; scale = 3.0; defaultSlot = 3
+  }
+  rose_bouquet = @{
+    id = 'rose_bouquet'; kind = 'holiday'; theme = 'valentine'; label = '玫瑰花瓶'; file = 'props\prop_rose_bouquet.png'
+    width = 34.0; height = 42.0; pivotX = 17.0; pivotY = 36.0; scale = 2.9; defaultSlot = 3
+  }
+  sakura_bonsai = @{
+    id = 'sakura_bonsai'; kind = 'holiday'; theme = 'sakura_spring'; label = '樱花盆景'; file = 'props\prop_sakura_bonsai.png'
+    width = 38.0; height = 46.0; pivotX = 19.0; pivotY = 40.0; scale = 3.0; defaultSlot = 3
+  }
+}
+$script:PropOrder = @('water_cooler', 'coffee_machine', 'christmas_tree', 'kumquat_tree', 'jack_o_lantern', 'mooncakes_table', 'rose_bouquet', 'sakura_bonsai')
+$script:FacilityIds = @('water_cooler', 'coffee_machine')
+$script:ThemeHolidayProp = @{
+  christmas = 'christmas_tree'; lunar_new_year = 'kumquat_tree'; halloween = 'jack_o_lantern'
+  mid_autumn = 'mooncakes_table'; valentine = 'rose_bouquet'; sakura_spring = 'sakura_bonsai'
+}
+$script:PropState = @{}
+$script:PropImgs = @{}
+$script:PropDragId = ''
+$script:PropDragging = $false
+$script:PropDragOffX = 0.0
+$script:PropDragOffY = 0.0
+$script:PropPosFile = Join-Path $env:LOCALAPPDATA 'dsh-whale-pet\props.json'
+$script:DecorMode = $false
+$script:DecorMenuItem = $null
+$script:DecorHint = $null
+$script:SlotShapes = @()
+$script:SlotTarget = -1
+$script:PropFlipX = $null
+
 function Get-HolidayTheme([datetime]$date) {
   if ($date.Month -eq 12 -and $date.Day -ge 18 -and $date.Day -le 27) { return 'christmas' }
   if (($date.Month -eq 10 -and $date.Day -ge 25) -or ($date.Month -eq 11 -and $date.Day -le 2)) { return 'halloween' }
+  if (($date.Month -eq 3 -and $date.Day -ge 20) -or ($date.Month -eq 4 -and $date.Day -le 15)) { return 'sakura_spring' }
+  # Valentine's fixed solar window wins over the lunar New Year window when
+  # they overlap (CNY can fall anywhere from late Jan to mid/late Feb).
+  if ($date.Month -eq 2 -and $date.Day -ge 12 -and $date.Day -le 16) { return 'valentine' }
   try {
     $cal = New-Object System.Globalization.ChineseLunisolarCalendar
     $lunarYear = $cal.GetYear($date)
@@ -286,6 +393,7 @@ function Get-HolidayTheme([datetime]$date) {
     if ($leapMonth -gt 0 -and $lunarMonth -ge $leapMonth) { $lunarMonth -= 1 }
     $lunarDay = $cal.GetDayOfMonth($date)
     if (($lunarMonth -eq 12 -and $lunarDay -ge 28) -or ($lunarMonth -eq 1 -and $lunarDay -le 15)) { return 'lunar_new_year' }
+    if ($lunarMonth -eq 8 -and $lunarDay -ge 12 -and $lunarDay -le 18) { return 'mid_autumn' }
   } catch { }
   return 'default'
 }
@@ -417,7 +525,7 @@ function Get-HatIndex([string]$id) {
   $sha = [System.Security.Cryptography.SHA1]::Create()
   try {
     $digest = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($id))
-    return [int]([BitConverter]::ToUInt32($digest, 0) % 9)
+    return [int]([BitConverter]::ToUInt32($digest, 0) % 12)
   } finally {
     $sha.Dispose()
   }
@@ -544,6 +652,11 @@ function Set-PetThemeChoice([string]$choice) {
     $script:ThemeName = $resolved
     $script:BgPath = $path
     $script:BgImage.Source = $sheet
+    # v3.1: holiday props follow the active theme; resolve a tile clash if a
+    # facility was parked on this theme's saved holiday tile.
+    Resolve-PropCollisions
+    Update-PropVisuals
+    Update-SlotVisuals
     try {
       $dir = Split-Path -Parent $script:ThemePrefFile
       if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
@@ -554,6 +667,360 @@ function Set-PetThemeChoice([string]$choice) {
   } catch {
     Write-PetLog "theme switch failed: $($_.Exception.Message)"
   }
+}
+
+# ---------------------------------------------------------------------------
+# v3.1 deco props: two always-on facilities (water cooler, coffee machine) and
+# six theme-bound holiday props. Props only ever stand on clean floor tiles
+# from PlacementSlots (no free-floating, no dragging onto walls/desks); a
+# dedicated 装修模式 shows those tiles and lets the player drag a prop from
+# tile to tile (snapping to the nearest free tile) or click a prop to mirror
+# it. Whales and props share ZIndex = round(anchorY) so depth stays natural.
+# ---------------------------------------------------------------------------
+function Get-PetNowMs {
+  return $script:Watch.Elapsed.TotalMilliseconds + $script:ClockOffsetMs
+}
+
+function Find-NearestSlot([double]$x, [double]$y) {
+  $best = -1
+  $bestD = [double]::MaxValue
+  for ($si = 0; $si -lt $script:PlacementSlots.Count; $si++) {
+    $sp = $script:PlacementSlots[$si]
+    $dx = [double]$sp.x - $x
+    $dy = [double]$sp.y - $y
+    $d = $dx * $dx + $dy * $dy
+    if ($d -lt $bestD) { $bestD = $d; $best = $si }
+  }
+  return $best
+}
+
+function Find-NearestFreeSlot([double]$x, [double]$y, [string]$exceptId) {
+  $occupied = @{}
+  foreach ($propId in $script:PropOrder) {
+    if ($propId -eq $exceptId) { continue }
+    $img = $script:PropImgs[$propId]
+    if (-not $img -or [string]$img.Visibility -ne 'Visible') { continue }
+    $st = $script:PropState[$propId]
+    if ($st) { $occupied[[int]$st.slot] = $true }
+  }
+  $best = -1
+  $bestD = [double]::MaxValue
+  for ($si = 0; $si -lt $script:PlacementSlots.Count; $si++) {
+    if ($occupied.ContainsKey($si)) { continue }
+    $sp = $script:PlacementSlots[$si]
+    $dx = [double]$sp.x - $x
+    $dy = [double]$sp.y - $y
+    $d = $dx * $dx + $dy * $dy
+    if ($d -lt $bestD) { $bestD = $d; $best = $si }
+  }
+  return $best
+}
+
+function Update-SlotVisuals {
+  if ($script:DecorHint) {
+    if ($script:DecorMode) { $script:DecorHint.Visibility = [System.Windows.Visibility]::Visible }
+    else { $script:DecorHint.Visibility = [System.Windows.Visibility]::Collapsed }
+  }
+  if (-not $script:SlotShapes -or $script:SlotShapes.Count -eq 0) { return }
+  if (-not $script:DecorMode) {
+    foreach ($poly in $script:SlotShapes) { $poly.Visibility = [System.Windows.Visibility]::Collapsed }
+    return
+  }
+  $occupied = @{}
+  foreach ($propId in $script:PropOrder) {
+    if ($propId -eq $script:PropDragId) { continue }
+    $img = $script:PropImgs[$propId]
+    if (-not $img -or $img.Visibility -ne [System.Windows.Visibility]::Visible) { continue }
+    $st = $script:PropState[$propId]
+    if ($st) { $occupied[[int]$st.slot] = $true }
+  }
+  for ($si = 0; $si -lt $script:SlotShapes.Count; $si++) {
+    $poly = $script:SlotShapes[$si]
+    $poly.Visibility = [System.Windows.Visibility]::Visible
+    if ($si -eq [int]$script:SlotTarget) {
+      $poly.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(130, 255, 205, 84))
+      $poly.Stroke = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(250, 255, 244, 200))
+      $poly.StrokeThickness = 1.7
+    } elseif ($occupied.ContainsKey($si)) {
+      $poly.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(22, 120, 150, 160))
+      $poly.Stroke = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(95, 140, 170, 180))
+      $poly.StrokeThickness = 1.0
+    } else {
+      $poly.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(64, 58, 204, 190))
+      $poly.Stroke = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(225, 150, 240, 230))
+      $poly.StrokeThickness = 1.0
+    }
+  }
+}
+
+function Set-DecorMode([bool]$on) {
+  $script:DecorMode = [bool]$on
+  if (-not $script:DecorMode) {
+    $script:PropDragId = ''
+    $script:PropDragging = $false
+    $script:SlotTarget = -1
+  }
+  if ($script:DecorMenuItem) {
+    if ($script:DecorMode) { $script:DecorMenuItem.Header = '* 完成装修' }
+    else { $script:DecorMenuItem.Header = '  装修模式' }
+  }
+  Update-SlotVisuals
+  Write-PetLog "decor mode=$($script:DecorMode)"
+}
+
+function Get-StandPoint([string]$facilityId) {
+  $def = $script:PropDefs[$facilityId]
+  $pos = $script:PropState[$facilityId]
+  if (-not $def -or -not $pos -or -not $def.ContainsKey('interactX')) { return $null }
+  return @{ x = [double]$pos.x + [double]$def.interactX; y = [double]$pos.y + [double]$def.interactY }
+}
+
+function Update-PropVisual([string]$propId) {
+  $def = $script:PropDefs[$propId]
+  $img = $script:PropImgs[$propId]
+  if (-not $def -or -not $img) { return }
+  $visible = $true
+  if ([string]$def.kind -eq 'holiday') {
+    # Holiday props carry their theme key (e.g. christmas_tree -> 'christmas').
+    $visible = ([string]$def.theme -eq [string]$script:ThemeName)
+  }
+  if (-not $visible) {
+    $img.Visibility = [System.Windows.Visibility]::Collapsed
+    return
+  }
+  $pos = $script:PropState[$propId]
+  if (-not $pos) { return }
+  $sc = [double]$def.scale
+  $left = (([double]$pos.x - [double]$def.pivotX * $sc) - $script:CropX) * $script:S
+  $top = (([double]$pos.y - [double]$def.pivotY * $sc) - $script:CropY) * $script:S
+  Set-ImagePosition $img $left $top
+  # Mirror horizontally around the sprite centre; pivots are exactly centred,
+  # so the ground anchor and hit box stay in the same tile.
+  if ([bool]$pos.flip -and $script:PropFlipX) { $img.RenderTransform = $script:PropFlipX }
+  else { $img.RenderTransform = [System.Windows.Media.Transform]::Identity }
+  [System.Windows.Controls.Panel]::SetZIndex($img, [int][Math]::Round([double]$pos.y))
+  $img.Visibility = [System.Windows.Visibility]::Visible
+}
+
+function Update-PropVisuals {
+  foreach ($propId in $script:PropOrder) { Update-PropVisual $propId }
+}
+
+function Get-PropAtPoint([System.Windows.Point]$point) {
+  $nx = $point.X / $script:S + $script:CropX
+  $ny = $point.Y / $script:S + $script:CropY
+  $hit = ''
+  foreach ($propId in $script:PropOrder) {
+    $img = $script:PropImgs[$propId]
+    if (-not $img -or $img.Visibility -ne [System.Windows.Visibility]::Visible) { continue }
+    $def = $script:PropDefs[$propId]
+    $pos = $script:PropState[$propId]
+    if (-not $def -or -not $pos) { continue }
+    $sc = [double]$def.scale
+    $l = [double]$pos.x - [double]$def.pivotX * $sc
+    $t = [double]$pos.y - [double]$def.pivotY * $sc
+    $w = [double]$def.width * $sc
+    $h = [double]$def.height * $sc
+    if ($nx -ge $l -and $nx -le ($l + $w) -and $ny -ge $t -and $ny -le ($t + $h)) { $hit = $propId }
+  }
+  return $hit
+}
+
+function Save-PropPositions {
+  try {
+    $dir = Split-Path -Parent $script:PropPosFile
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $doc = [ordered]@{}
+    foreach ($propId in $script:PropOrder) {
+      $p = $script:PropState[$propId]
+      if ($p) { $doc[$propId] = [ordered]@{ slot = [int]$p.slot; flip = [bool]$p.flip; x = [Math]::Round([double]$p.x, 2); y = [Math]::Round([double]$p.y, 2) } }
+    }
+    $json = $doc | ConvertTo-Json -Depth 4 -Compress
+    [System.IO.File]::WriteAllText($script:PropPosFile, $json, [System.Text.Encoding]::UTF8)
+  } catch { Write-PetLog "prop save failed: $($_.Exception.Message)" }
+}
+
+function Reset-PropPositions {
+  foreach ($propId in $script:PropOrder) {
+    $def = $script:PropDefs[$propId]
+    if (-not $def) { continue }
+    $slot = [int]$def.defaultSlot
+    $sp = $script:PlacementSlots[$slot]
+    $script:PropState[$propId] = @{ slot = $slot; x = [double]$sp.x; y = [double]$sp.y; flip = $false }
+  }
+  Update-PropVisuals
+  Update-SlotVisuals
+  Save-PropPositions
+  $nowNow = Get-PetNowMs
+  foreach ($fid in $script:FacilityIds) { Sync-IdleDrinkTrips $fid $nowNow }
+  Write-PetLog 'props reset to defaults'
+}
+
+function Resolve-PropCollisions {
+  # Only props visible right now (2 facilities + the active theme's holiday
+  # prop) can occupy the same tile at once. Earlier props win; a later holiday
+  # prop pushed off its saved tile is moved to the nearest free tile.
+  $used = @{}
+  foreach ($propId in $script:PropOrder) {
+    $def = $script:PropDefs[$propId]
+    $st = $script:PropState[$propId]
+    if (-not $def -or -not $st) { continue }
+    $isVisible = $true
+    if ([string]$def.kind -eq 'holiday') {
+      $isVisible = ([string]$def.theme -eq [string]$script:ThemeName)
+    }
+    if (-not $isVisible) { continue }
+    $slot = [int]$st.slot
+    if ($slot -lt 0 -or $slot -ge $script:PlacementSlots.Count) { $slot = [int]$def.defaultSlot }
+    if ($used.ContainsKey($slot)) {
+      $base = $script:PlacementSlots[$slot]
+      $best = -1
+      $bestD = [double]::MaxValue
+      for ($si = 0; $si -lt $script:PlacementSlots.Count; $si++) {
+        if ($used.ContainsKey($si)) { continue }
+        $sp2 = $script:PlacementSlots[$si]
+        $dx = [double]$sp2.x - [double]$base.x
+        $dy = [double]$sp2.y - [double]$base.y
+        $d = $dx * $dx + $dy * $dy
+        if ($d -lt $bestD) { $bestD = $d; $best = $si }
+      }
+      if ($best -ge 0) { $slot = $best }
+    }
+    $sp = $script:PlacementSlots[$slot]
+    $st.slot = $slot
+    $st.x = [double]$sp.x
+    $st.y = [double]$sp.y
+    $used[$slot] = $true
+  }
+}
+
+function Initialize-Props {
+  $script:PropState = @{}
+  $script:PropImgs = @{}
+  $savedProps = $null
+  try {
+    if (Test-Path -LiteralPath $script:PropPosFile) {
+      $savedProps = [System.IO.File]::ReadAllText($script:PropPosFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    }
+  } catch { Write-PetLog "prop positions load failed: $($_.Exception.Message)" }
+  foreach ($propId in $script:PropOrder) {
+    $def = $script:PropDefs[$propId]
+    $slot = [int]$def.defaultSlot
+    if ($slot -lt 0 -or $slot -ge $script:PlacementSlots.Count) { $slot = 0 }
+    $flip = $false
+    if ($savedProps) {
+      try {
+        $sv = $savedProps.PSObject.Properties[$propId]
+        if ($sv -and $sv.Value) {
+          $val = $sv.Value
+          $lx = $null
+          $ly = $null
+          if ($val.PSObject.Properties['x'] -and $val.PSObject.Properties['y']) {
+            try {
+              $cx = [double]$val.x
+              $cy = [double]$val.y
+              if ($cx -eq $cx -and $cy -eq $cy) { $lx = $cx; $ly = $cy }
+            } catch { }
+          }
+          if ($null -ne $lx) {
+            # Saved coordinates win over the slot index: the slot list is
+            # authored by hand and may be re-ordered/re-selected between
+            # builds. Accept only spots within 48 native px of a current tile;
+            # anything else (old free-drag "in the sky" saves, removed tiles)
+            # falls back to this prop's default slot.
+            $ni = Find-NearestSlot $lx $ly
+            if ($ni -ge 0) {
+              $nsp = $script:PlacementSlots[$ni]
+              $ddx = [double]$nsp.x - $lx
+              $ddy = [double]$nsp.y - $ly
+              if (($ddx * $ddx + $ddy * $ddy) -le 2304.0) { $slot = $ni }
+            }
+          } elseif ($val.PSObject.Properties['slot']) {
+            $ci = 0
+            if ([int]::TryParse([string]$val.slot, [ref]$ci) -and $ci -ge 0 -and $ci -lt $script:PlacementSlots.Count) { $slot = $ci }
+          }
+          if ($val.PSObject.Properties['flip']) { $flip = [bool]$val.flip }
+        }
+      } catch { }
+    }
+    $sp = $script:PlacementSlots[$slot]
+    $script:PropState[$propId] = @{ slot = $slot; x = [double]$sp.x; y = [double]$sp.y; flip = [bool]$flip }
+    $imgPath = Join-Path $script:AssetsDir ([string]$def.file)
+    $pimg = New-Object System.Windows.Controls.Image
+    $pimg.Source = Load-Bitmap $imgPath
+    $pimg.Width = [double]$def.width * [double]$def.scale * $script:S
+    $pimg.Height = [double]$def.height * [double]$def.scale * $script:S
+    $pimg.Stretch = [System.Windows.Media.Stretch]::Fill
+    $pimg.RenderTransformOrigin = New-Object System.Windows.Point(0.5, 0.5)
+    $pimg.IsHitTestVisible = $false
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($pimg, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    $pimg.Visibility = [System.Windows.Visibility]::Collapsed
+    [void]$canvas.Children.Add($pimg)
+    $script:PropImgs[$propId] = $pimg
+  }
+  Resolve-PropCollisions
+  Update-PropVisuals
+  # Deco-mode floor layer: one translucent isometric tile per legal slot.
+  if (-not $script:PropFlipX) { $script:PropFlipX = New-Object System.Windows.Media.ScaleTransform(-1.0, 1.0) }
+  $script:SlotShapes = @()
+  foreach ($slotDef in $script:PlacementSlots) {
+    $poly = New-Object System.Windows.Shapes.Polygon
+    $pts = New-Object System.Windows.Media.PointCollection
+    # WPF Polygon points live in the shape's local box: keep every point
+    # NON-NEGATIVE inside (0..26.5, 0..13) so the Canvas.Left/Top below
+    # (centre - half size) places the diamond centre exactly at (cx, cy).
+    # Do not go back to points centred on (0,0): Canvas then subtracts the
+    # half-size twice and every tile renders one isometric step (-53,-26
+    # native px) up-left, which looked like the whole grid was off by one.
+    [void]$pts.Add((New-Object System.Windows.Point(13.25, 0.0)))
+    [void]$pts.Add((New-Object System.Windows.Point(26.5, 6.5)))
+    [void]$pts.Add((New-Object System.Windows.Point(13.25, 13.0)))
+    [void]$pts.Add((New-Object System.Windows.Point(0.0, 6.5)))
+    $poly.Points = $pts
+    $poly.StrokeThickness = 1.0
+    $poly.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(0, 0, 0, 0))
+    $poly.Stroke = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(0, 0, 0, 0))
+    $poly.IsHitTestVisible = $false
+    $poly.Visibility = [System.Windows.Visibility]::Collapsed
+    $cx = ([double]$slotDef.x - $script:CropX) * $script:S
+    $cy = ([double]$slotDef.y - $script:CropY) * $script:S
+    [System.Windows.Controls.Canvas]::SetLeft($poly, $cx - 13.25)
+    [System.Windows.Controls.Canvas]::SetTop($poly, $cy - 6.5)
+    [System.Windows.Controls.Panel]::SetZIndex($poly, 3)
+    [void]$canvas.Children.Add($poly)
+    $script:SlotShapes += $poly
+  }
+  $hintBorder = New-Object System.Windows.Controls.Border
+  $hintBorder.Background = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(232, 16, 24, 34))
+  $hintBorder.BorderBrush = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(230, 100, 220, 200))
+  $hintBorder.BorderThickness = New-Object System.Windows.Thickness(1.0)
+  $hintBorder.CornerRadius = New-Object System.Windows.CornerRadius(4)
+  $hintBorder.Padding = New-Object System.Windows.Thickness(5, 1, 5, 2)
+  $hintBorder.IsHitTestVisible = $false
+  $hintBorder.Visibility = [System.Windows.Visibility]::Collapsed
+  $hintText = New-Object System.Windows.Controls.TextBlock
+  $hintText.Text = '装修模式：拖到格子 · 点摆件翻转'
+  $hintText.Foreground = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromRgb(196, 246, 236))
+  $hintText.FontFamily = if ($script:UiFont) { $script:UiFont } else { New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI') }
+  $hintText.FontSize = 10.0
+  try {
+    [System.Windows.Media.TextOptions]::SetTextFormattingMode($hintText, [System.Windows.Media.TextFormattingMode]::Display)
+    [System.Windows.Media.TextOptions]::SetTextRenderingMode($hintText, [System.Windows.Media.TextRenderingMode]::Aliased)
+  } catch { }
+  $hintBorder.Child = $hintText
+  [System.Windows.Controls.Canvas]::SetLeft($hintBorder, 4.0)
+  [System.Windows.Controls.Canvas]::SetTop($hintBorder, 4.0)
+  [System.Windows.Controls.Panel]::SetZIndex($hintBorder, 1900)
+  [void]$canvas.Children.Add($hintBorder)
+  $script:DecorHint = $hintBorder
+  Update-SlotVisuals
+  $visibleLog = @()
+  foreach ($propId in $script:PropOrder) {
+    $pimgNow = $script:PropImgs[$propId]
+    $pstNow = $script:PropState[$propId]
+    if ($pimgNow -and $pstNow -and [string]$pimgNow.Visibility -eq 'Visible') { $visibleLog += "$propId@$($pstNow.slot)/flip=$($pstNow.flip)" }
+  }
+  Write-PetLog "props ready: count=$($script:PropOrder.Count) slots=$($script:PlacementSlots.Count) theme=$($script:ThemeName) visible=$($visibleLog -join ',')"
 }
 
 function Get-DpiScale {
@@ -1033,6 +1500,92 @@ function Get-IdleNodePoint([string]$key) {
   return $null
 }
 
+# v3.0: drink destinations are no longer the fixed "water" node. The whale
+# picks whichever facility (water cooler / coffee machine) is cheaper to reach
+# from its current node: route to the nearest safe network gateway, then one
+# short final leg to facility_pos + interact_offset_native. Both endpoints stay
+# live, so dragging a facility relocates the drinking spot.
+function Get-IdleNearestNodeKey([double]$x, [double]$y) {
+  if (-not $script:IdleNetwork) { return '' }
+  $bestKey = ''
+  $bestD = [double]::MaxValue
+  foreach ($nk in @($script:IdleNetwork.nodes.Keys)) {
+    $np = $script:IdleNetwork.nodes[[string]$nk]
+    $dx = [double]$np.x - $x
+    $dy = [double]$np.y - $y
+    $d = $dx * $dx + $dy * $dy
+    if ($d -lt $bestD) { $bestD = $d; $bestKey = [string]$nk }
+  }
+  return $bestKey
+}
+
+function Get-IdleDrinkRoute([string]$fromKey, [string]$facilityId) {
+  if (-not $script:IdleNetwork) { return $null }
+  $stand = Get-StandPoint $facilityId
+  if (-not $stand) { return $null }
+  $gateway = Get-IdleNearestNodeKey ([double]$stand.x) ([double]$stand.y)
+  if (-not $gateway) { return $null }
+  $base = Get-IdleRoutePoints $fromKey $gateway
+  if (-not $base -or @($base).Count -lt 1) { return $null }
+  $pts = @()
+  foreach ($p in @($base)) { $pts += @{ x = [double]$p.x; y = [double]$p.y } }
+  $last = $pts[$pts.Count - 1]
+  if (([Math]::Abs([double]$last.x - [double]$stand.x) + [Math]::Abs([double]$last.y - [double]$stand.y)) -gt 0.5) {
+    $pts += @{ x = [double]$stand.x; y = [double]$stand.y }
+  }
+  return @{ points = $pts; total = (Get-PathTotal $pts); gateway = $gateway; facilityId = $facilityId; stand = $stand }
+}
+
+function Start-IdleDrinkTrip($trip, [double]$now) {
+  # v3.0: both facilities serve drinks. A session/step-seeded roll makes the
+  # water cooler the habitual stop (~2/3) and the coffee machine an occasional
+  # treat (~1/3); if the first choice has no valid route, fall back to the other.
+  $preferred = @('water_cooler', 'coffee_machine')
+  $facRoll = Get-IdleRoll ([string]$trip.sessionId) ([int]$trip.serial) ([int]$trip.step) 'drink_facility'
+  $trip.step = [int]$trip.step + 1
+  if ($facRoll -ge 0.64) { $preferred = @('coffee_machine', 'water_cooler') }
+  $best = $null
+  foreach ($fid in $preferred) {
+    $plan = Get-IdleDrinkRoute ([string]$trip.node) ([string]$fid)
+    if ($plan) { $best = $plan; break }
+  }
+  if (-not $best) { return $false }
+  $trip.mode = 'walk'
+  $trip.activity = 'drink_water'
+  $trip.facilityId = [string]$best.facilityId
+  $trip.destNode = [string]$best.gateway
+  $trip.points = $best.points
+  $trip.total = [double]$best.total
+  $trip.startedAt = $now
+  $trip.duration = [Math]::Max(90.0, ([double]$best.total / [double]$script:IdleWalkSpeed) * 1000.0)
+  Write-PetLog "idle drink start visitor=$($trip.sessionId) facility=$($trip.facilityId) stand=$([int]$best.stand.x),$([int]$best.stand.y) gateway=$($best.gateway) dist=$([int]$best.total)"
+  return $true
+}
+
+function Sync-IdleDrinkTrips([string]$facilityId, [double]$now) {
+  if (-not $script:IdleTrips) { return }
+  foreach ($tripKey in @($script:IdleTrips.Keys)) {
+    $trip = $script:IdleTrips[$tripKey]
+    if (-not $trip -or [string]$trip.facilityId -ne $facilityId -or [string]$trip.activity -ne 'drink_water') { continue }
+    if ($trip.mode -eq 'walk') {
+      $plan = Get-IdleDrinkRoute ([string]$trip.node) $facilityId
+      if (-not $plan) { continue }
+      $trip.points = $plan.points
+      $trip.total = [double]$plan.total
+      $trip.destNode = [string]$plan.gateway
+      $trip.startedAt = $now
+      $trip.duration = [Math]::Max(90.0, ([double]$trip.total / [double]$script:IdleWalkSpeed) * 1000.0)
+      Write-PetLog "idle drink retargeted visitor=$($trip.sessionId) facility=$facilityId"
+    } elseif ($trip.mode -eq 'stay') {
+      $stand = Get-StandPoint $facilityId
+      if (-not $stand) { continue }
+      $trip.stayAt = $stand
+      if ($trip.points -and @($trip.points).Count -ge 1) { $trip.points[$trip.points.Count - 1] = $stand }
+      Write-PetLog "idle drink spot moved visitor=$($trip.sessionId) facility=$facilityId"
+    }
+  }
+}
+
 function Join-IdleSegments($first, $second, [bool]$skipFirst = $false) {
   $out = @()
   foreach ($pt in @($first)) { if ($pt) { $out += $pt } }
@@ -1156,7 +1709,11 @@ function Enter-IdleStay($trip, [string]$activity, [double]$now) {
   if ($activity -eq 'drink_water') {
     $trip.mode = 'stay'
     $trip.stayAnim = 'drink_water'
-    $trip.stayLabel = '接水中'
+    $drinkLabel = '接水中'
+    $drinkDef = $null
+    if ([string]$trip.facilityId -and $script:PropDefs.Contains([string]$trip.facilityId)) { $drinkDef = $script:PropDefs[[string]$trip.facilityId] }
+    if ($drinkDef -and $drinkDef.drinkLabel) { $drinkLabel = [string]$drinkDef.drinkLabel }
+    $trip.stayLabel = $drinkLabel
     $stayMin = [double]$persona.drinkMsMin
     $stayMax = [double]$persona.drinkMsMax
   } else {
@@ -1184,7 +1741,13 @@ function Start-IdleNextDecision($trip, [double]$now) {
   if ($activity -eq 'wander') {
     $destKey = Get-IdleWanderNode $trip
   } elseif ($activity -eq 'drink_water') {
-    $destKey = [string]$net.waterKey
+    # v3.0: choose the nearer draggable facility and follow its live stand point.
+    if (Start-IdleDrinkTrip $trip $now) {
+      $trip.lastActivity = 'drink_water'
+      return $true
+    }
+    $activity = 'wander'
+    $destKey = Get-IdleWanderNode $trip
   } elseif ($activity -eq 'chat') {
     # Visit another whale that is currently working at its desk. If nobody is
     # working (or the target just left), fall back to a scenic stroll.
@@ -1279,7 +1842,7 @@ function Start-IdleTrip([int]$i, $seat, [double]$now) {
     seatIndex = $i; chatTargetSeat = -1; chatScriptIndex = 0; chatLineCount = 0; chatStartAt = 0.0; lastChatScript = -1
     energy = $energyStart; thirst = $thirstStart; needsAt = $now; stayStartAt = 0.0
     tripStartAt = $now; startedAt = $now; budgetMs = $budget
-    node = ("s$i"); destNode = ''; activity = ''; lastActivity = ''
+    node = ("s$i"); destNode = ''; activity = ''; lastActivity = ''; facilityId = ''
     points = @(); total = 0.0; duration = 1.0
     mode = 'idle'; stayAnim = ''; stayLabel = ''; stayAt = $null; stayUntil = 0.0
   }
@@ -1569,7 +2132,11 @@ function Update-IdleTrip([int]$i, $seat, [double]$now) {
         Render-SneakOutAt $i $now $pos $flip "悄悄溜走中 · $title" $opacity
         return
       }
-      $walkLabel = if ($trip.activity -eq 'drink_water') { '去接水中' } elseif ($trip.activity -eq 'nap_lounge') { '去找地方打盹' } elseif ($trip.activity -eq 'chat') { '去找人聊天' } else { '闲逛中' }
+      $walkLabel = if ($trip.activity -eq 'drink_water') {
+        $walkDef = $null
+        if ([string]$trip.facilityId -and $script:PropDefs.Contains([string]$trip.facilityId)) { $walkDef = $script:PropDefs[[string]$trip.facilityId] }
+        if ($walkDef -and $walkDef.walkLabel) { [string]$walkDef.walkLabel } else { '去接水中' }
+      } elseif ($trip.activity -eq 'nap_lounge') { '去找地方打盹' } elseif ($trip.activity -eq 'chat') { '去找人聊天' } else { '闲逛中' }
       Render-IdleWhale $i 'walk_idle' $now $pos $flip "$walkLabel · $title"
       return
     }
@@ -1625,7 +2192,12 @@ function Update-AmbientLife([double]$now) {
       $ci = [int]([Math]::Floor($now / 550.0)) % $cf.Count
       $script:AmbientBubbleImg.Source = $cf[$ci]
       $cx = 1088.0
-      $cy = 392.0 + [Math]::Sin($now / 780.0) * 5.0
+      $cy = 392.0
+      # v3.0: the cooler is a draggable prop now, so its bubbles float from
+      # wherever the water cooler currently stands.
+      $waterPos = $script:PropState['water_cooler']
+      if ($waterPos) { $cx = [double]$waterPos.x + 10.0; $cy = [double]$waterPos.y - 80.0 }
+      $cy = $cy + [Math]::Sin($now / 780.0) * 5.0
       [System.Windows.Controls.Canvas]::SetLeft($script:AmbientBubbleImg, (($cx - [double]$script:CropX) * [double]$script:S) - 7.0)
       [System.Windows.Controls.Canvas]::SetTop($script:AmbientBubbleImg, (($cy - [double]$script:CropY) * [double]$script:S) - 7.0)
       $script:AmbientBubbleImg.Opacity = 0.78
@@ -2538,6 +3110,9 @@ try {
   [void]$canvas.Children.Add($doorImg)
   $script:DoorImg = $doorImg
 
+  # v3.0 draggable facilities + holiday props, loaded once the canvas exists.
+  Initialize-Props
+
   $script:WhaleFrames = @{}
   foreach ($name in $script:Animations.Keys) {
     $def = $script:Animations[$name]
@@ -2589,7 +3164,7 @@ try {
   }
 
   $script:HatFrames = @()
-  for ($f = 0; $f -lt 8; $f++) {
+  for ($f = 0; $f -lt 11; $f++) {
     $script:HatFrames += New-Crop $hatsSheet ($f * 40) 0 40 40
   }
   $script:SubFrames = @{}
@@ -2928,7 +3503,7 @@ try {
   # NOTE: never name this loop variable $themeChoice: PowerShell variable names
   # are case-insensitive, so it would alias $script:ThemeChoice and make every
   # row compare equal to the active theme (all checked / all starred).
-  foreach ($choiceKey in @('auto', 'default', 'christmas', 'lunar_new_year', 'halloween')) {
+  foreach ($choiceKey in @('auto', 'default', 'christmas', 'lunar_new_year', 'halloween', 'mid_autumn', 'valentine', 'sakura_spring')) {
     $themeItem = New-Object System.Windows.Controls.MenuItem
     if ($script:UiFont) { $themeItem.FontFamily = $script:UiFont }
     if ($script:MenuTemplate) { $themeItem.Template = $script:MenuTemplate }
@@ -2944,6 +3519,19 @@ try {
     $script:ThemeMenuEntries += @{ item = $themeItem; choice = $choiceKey; label = $themeLabel }
   }
   [void]$menu.Items.Add($menuTheme)
+  $menuDecor = New-Object System.Windows.Controls.MenuItem
+  if ($script:UiFont) { $menuDecor.FontFamily = $script:UiFont }
+  if ($script:MenuTemplate) { $menuDecor.Template = $script:MenuTemplate }
+  $menuDecor.Header = '  装修模式'
+  $menuDecor.Add_Click({ Set-DecorMode (-not $script:DecorMode) })
+  $script:DecorMenuItem = $menuDecor
+  [void]$menu.Items.Add($menuDecor)
+  $menuResetProps = New-Object System.Windows.Controls.MenuItem
+  if ($script:UiFont) { $menuResetProps.FontFamily = $script:UiFont }
+  if ($script:MenuTemplate) { $menuResetProps.Template = $script:MenuTemplate }
+  $menuResetProps.Header = '摆件归位'
+  $menuResetProps.Add_Click({ Reset-PropPositions })
+  [void]$menu.Items.Add($menuResetProps)
   $menuBack = New-Object System.Windows.Controls.MenuItem
   if ($script:UiFont) { $menuBack.FontFamily = $script:UiFont }
   if ($script:MenuTemplate) { $menuBack.Template = $script:MenuTemplate }
@@ -2971,6 +3559,21 @@ try {
     $script:DownScreen = $script:Window.PointToScreen($local)
     $script:DownLeft = [double]$script:Window.Left
     $script:DownTop = [double]$script:Window.Top
+    $script:PropDragId = ''
+    $script:PropDragging = $false
+    try {
+      # v3.0: grabbing a visible prop drags only that prop; everywhere else
+      # keeps dragging the whole pet window or clicking a whale seat.
+      $hitProp = Get-PropAtPoint $local
+      if ($hitProp) {
+        $script:PropDragId = $hitProp
+        $pp = $script:PropState[$hitProp]
+        $nx = ($local.X / $script:S) + $script:CropX
+        $ny = ($local.Y / $script:S) + $script:CropY
+        $script:PropDragOffX = $nx - [double]$pp.x
+        $script:PropDragOffY = $ny - [double]$pp.y
+      }
+    } catch { }
     [void][System.Windows.Input.Mouse]::Capture($script:Window)
     if ($script:TipBorder) { $script:TipBorder.Visibility = [System.Windows.Visibility]::Collapsed }
     $e.Handled = $true
@@ -2982,12 +3585,44 @@ try {
       try {
         $hoverPos = $e.GetPosition($script:Window)
         $hoverSeat = Get-HoverSeat $hoverPos
-        $hoverCursor = if ($hoverSeat -ge 0) { [System.Windows.Input.Cursors]::Hand } else { $null }
+        $hoverProp = Get-PropAtPoint $hoverPos
+        $hoverCursor = if ($hoverSeat -ge 0 -or ($script:DecorMode -and $hoverProp)) { [System.Windows.Input.Cursors]::Hand } else { $null }
         if ($script:Window.Cursor -ne $hoverCursor) { $script:Window.Cursor = $hoverCursor }
       } catch { }
       return
     }
     $local = $e.GetPosition($script:Window)
+    if ($script:PropDragId) {
+      # Props only move inside 装修模式; in normal mode grabbing a prop does
+      # nothing (and never starts a window drag or opens a whale behind it).
+      if (-not $script:DecorMode) { $e.Handled = $true; return }
+      $dragId = [string]$script:PropDragId
+      $nx = ($local.X / $script:S) + $script:CropX
+      $ny = ($local.Y / $script:S) + $script:CropY
+      $wantX = $nx - [double]$script:PropDragOffX
+      $wantY = $ny - [double]$script:PropDragOffY
+      if (-not $script:PropDragging) {
+        if (([Math]::Abs($wantX - [double]$script:PropState[$dragId].x) -gt 2.0) -or ([Math]::Abs($wantY - [double]$script:PropState[$dragId].y) -gt 2.0)) {
+          $script:PropDragging = $true
+          $script:Dragging = $true
+        }
+      }
+      if ($script:PropDragging) {
+        # Snap the dragged prop's ground anchor to the nearest free floor tile.
+        $target = Find-NearestFreeSlot $wantX $wantY $dragId
+        if ($target -ge 0) {
+          $sp = $script:PlacementSlots[$target]
+          $script:PropState[$dragId].slot = $target
+          $script:PropState[$dragId].x = [double]$sp.x
+          $script:PropState[$dragId].y = [double]$sp.y
+          $script:SlotTarget = $target
+          Update-PropVisual $dragId
+          Update-SlotVisuals
+        }
+      }
+      $e.Handled = $true
+      return
+    }
     $screen = $script:Window.PointToScreen($local)
     $dx = $screen.X - $script:DownScreen.X
     $dy = $screen.Y - $script:DownScreen.Y
@@ -3007,11 +3642,33 @@ try {
     try {
       if (-not $script:Down) { return }
       $wasDragging = $script:Dragging
+      $wasPropDragging = $script:PropDragging
+      $dragId = [string]$script:PropDragId
       $downLocal = $script:DownLocal
       $script:Down = $false
       $script:Dragging = $false
+      $script:PropDragging = $false
+      $script:PropDragId = ''
       try { $script:Window.ReleaseMouseCapture() } catch { }
-      if ($wasDragging) {
+      if ($dragId) {
+        if ($script:DecorMode) {
+          if ($wasPropDragging) {
+            Save-PropPositions
+            Sync-IdleDrinkTrips $dragId (Get-PetNowMs)
+          } else {
+            # A simple click on a prop inside 装修模式 toggles mirror symmetry.
+            $propSlot = $script:PropState[$dragId]
+            if ($propSlot) {
+              $propSlot.flip = -not [bool]$propSlot.flip
+              Update-PropVisual $dragId
+              Save-PropPositions
+              Write-PetLog "prop flip=$($propSlot.flip) id=$dragId"
+            }
+          }
+        }
+        $script:SlotTarget = -1
+        Update-SlotVisuals
+      } elseif ($wasDragging) {
         Save-Position
       } else {
         $hit = Get-HoverSeat $downLocal
@@ -3099,6 +3756,7 @@ try {
         Update-Simulation -NowOverride ($debugNow + $step * 200.0)
       }
     }
+    if ($DebugDecorMode) { Set-DecorMode $true }
     $canvas.Measure((New-Object System.Windows.Size($script:W, $script:H)))
     $canvas.Arrange((New-Object System.Windows.Rect(0, 0, $script:W, $script:H)))
     $canvas.UpdateLayout()

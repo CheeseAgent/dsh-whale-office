@@ -1,6 +1,6 @@
 {
   "name": "dsh-whale-office",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "license": "MIT",
   "homepage": "https://github.com/CheeseAgent/dsh-whale-office#readme",
   "repository": {
@@ -18,7 +18,7 @@
     "pixel-art",
     "whale"
   ],
-  "description": "A borderless, desktop-level pixel-art whale office pet (assets v2.1.0 + v2.2 expansion + holiday backgrounds v2.4): six swivel-chair desks with per-session hashed hats, sub-agent baby whales, session-bound idle personalities that chain floor-safe wander / water / nap / chat episodes before eventually walking out, pixel-font menus/tooltips/speech bubbles (OFL Fusion Pixel), tray reopen, and a sliding glass door. v0.3 adds needs-driven choices, grounding shadows, nap/drink emotes and listener/replying poses. v0.4 integrates the v2.2 expansion art: wake-stretch, curious-look, chat talk/listen, seated yawn/sip/look-around, chat reaction stickers, ambient cooler bubbles and dust motes, plus refreshed v2.4 holiday backgrounds with the tree moved clear of the cooler.",
+  "description": "A borderless, desktop-level pixel-art whale office pet (assets v3.1.0): seven festival offices (default, Christmas, Lunar New Year, Halloween, Mid-Autumn, Valentine and Sakura spring), six swivel-chair desks with per-session hashed hats (11 hats + bare-headed), sub-agent baby whales, and session-bound idle personalities that chain floor-safe wander / water / nap / chat episodes before eventually walking out. v0.5 integrates the v3.1 pack: 7 anti-aliased background cutouts, a 440x40 11-hat sheet, and eight isometric deco props (water cooler, coffee machine and six theme-bound holiday props) that live on 22 measured isometric floor tiles. A right-click decoration mode reveals the tile grid, snaps dragged props to the nearest free tile, and lets a click mirror-flip a prop; props share ground-anchor Y depth with the whales. Water cooler / coffee machine stand points are live (facility pos + interact offset) and retarget active idle drink trips when moved. Includes pixel-font menus/tooltips/speech bubbles (OFL Fusion Pixel), tray reopen and the sliding glass door.",
   "type": "module",
   "scripts": {
     "test": "node --test tests/run.test.mjs && powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tests/pet-tests.ps1",

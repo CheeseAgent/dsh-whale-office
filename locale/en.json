@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Whale desks",
-    "description": "A borderless pixel-art whale office desktop pet (assets v1.3.0) that lives outside the DSH window, cut out along the office silhouette with no panel or frame. Six tiny whales sit in swivel chairs and show running, waiting-for-approval, finished-unread and other states, with animated code/alert/Snake monitors and a sliding glass door that opens with a hallway light beam as whales enter or leave; click a whale to open that session in DSH, drag to move, hover for a status tooltip, right-click to reset its position or quit.",
+    "description": "A borderless pixel-art whale office desktop pet (assets v3.1.0) that lives outside the DSH window, cut out along the office silhouette with no panel or frame. Six tiny whales sit in swivel chairs and show running, waiting-for-approval, finished-unread and other states, with seven festival themes and 11 hats. A right-click decoration mode reveals 22 measured isometric floor tiles for placing the water cooler, coffee machine and theme holiday props; dragged props snap to the nearest free tile, a click mirror-flips a prop, and props share ground-anchor depth with the whales. Whales pick live drink spots; animated code/alert/Snake monitors and a sliding glass door open with a hallway light beam as whales enter or leave. Click a whale to open that session in DSH, drag the office, hover for a status tooltip, right-click to switch themes, decorate, reset positions or quit.",
     "detail": "docs/PREVIEW.md"
   }
 }

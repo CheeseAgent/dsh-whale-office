@@ -75,15 +75,21 @@ Test-Case 'pet script has valid BOM and syntax' {
   Assert-True ($errors.Count -eq 0) ("parse errors: " + (($errors | ForEach-Object Message) -join '; '))
 }
 
-Test-Case 'v2.0 asset files and dimensions are intact' {
+Test-Case 'v3.0 asset files and dimensions are intact (7 cutouts, 8 props, 11-hat sheet)' {
   $expect = @{
     'whale_spritesheet.png' = @(240, 240); 'empty_chair.png' = @(40, 40)
-  'hats_spritesheet.png' = @(320, 40); 'sub_whale_spritesheet.png' = @(112, 96); 'whale_idle_spritesheet.png' = @(160, 120)
+  'hats_spritesheet.png' = @(440, 40); 'sub_whale_spritesheet.png' = @(112, 96); 'whale_idle_spritesheet.png' = @(160, 120)
   'whale_idle_extra_spritesheet.png' = @(160, 160); 'whale_seated_fidget_spritesheet.png' = @(160, 120)
   'effects_extra_spritesheet.png' = @(128, 16); 'office_ambient_extras.png' = @(64, 16)
     'effects_spritesheet.png' = @(64, 16); 'screen_overlays.png' = @(320, 270); 'door_anim.png' = @(720, 320)
     'office_bg_cutout.png' = @(940, 688); 'office_bg_christmas_cutout.png' = @(940, 688)
     'office_bg_lunar_new_year_cutout.png' = @(940, 688); 'office_bg_halloween_cutout.png' = @(940, 688)
+    'office_bg_mid_autumn_cutout.png' = @(940, 688); 'office_bg_valentine_cutout.png' = @(940, 688)
+    'office_bg_sakura_spring_cutout.png' = @(940, 688)
+    'props\prop_water_cooler.png' = @(36, 52); 'props\prop_coffee_machine.png' = @(42, 52)
+    'props\prop_christmas_tree.png' = @(38, 50); 'props\prop_kumquat_tree.png' = @(34, 46)
+    'props\prop_jack_o_lantern.png' = @(34, 34); 'props\prop_mooncakes_table.png' = @(40, 38)
+    'props\prop_rose_bouquet.png' = @(34, 42); 'props\prop_sakura_bonsai.png' = @(38, 46)
   }
   foreach ($k in $expect.Keys) {
     $p = Join-Path $petDir $k
@@ -93,13 +99,17 @@ Test-Case 'v2.0 asset files and dimensions are intact' {
   }
 }
 
-Test-Case 'holiday theme date rules (default / Christmas / Halloween / Lunar New Year)' {
+Test-Case 'holiday theme date rules (7 themes: default / Christmas / Halloween / Lunar New Year / Mid-Autumn / Valentine / Sakura)' {
   $defs = Get-FunctionText 'Get-HolidayTheme'
   Invoke-Expression $defs
   $cases = @{
     '2026-12-17' = 'default'; '2026-12-18' = 'christmas'; '2026-12-27' = 'christmas'; '2026-12-28' = 'default'
     '2026-10-24' = 'default'; '2026-10-25' = 'halloween'; '2026-11-02' = 'halloween'; '2026-11-03' = 'default'
     '2027-02-06' = 'lunar_new_year'; '2027-02-20' = 'lunar_new_year'; '2027-02-21' = 'default'
+    '2026-09-21' = 'default'; '2026-09-22' = 'mid_autumn'; '2026-09-28' = 'mid_autumn'; '2026-09-29' = 'default'
+    '2027-02-11' = 'lunar_new_year'; '2027-02-12' = 'valentine'; '2027-02-16' = 'valentine'; '2027-02-17' = 'lunar_new_year'
+    '2026-02-14' = 'valentine'; '2026-02-15' = 'valentine'; '2026-02-17' = 'lunar_new_year'
+    '2026-03-19' = 'default'; '2026-03-20' = 'sakura_spring'; '2026-04-15' = 'sakura_spring'; '2026-04-16' = 'default'
   }
   foreach ($d in $cases.Keys) {
     $dt = [datetime]::ParseExact($d, 'yyyy-MM-dd', $null)
@@ -107,21 +117,24 @@ Test-Case 'holiday theme date rules (default / Christmas / Halloween / Lunar New
   }
 }
 
-Test-Case 'hat hash covers 9 styles (8 hats + none) deterministically' {
+Test-Case 'hat hash covers 12 styles (11 hats from v3.0 + none) deterministically' {
   Invoke-Expression (Get-FunctionText 'Get-HatIndex')
-  $seen = New-Object 'bool[]' 9
+  $seen = New-Object 'bool[]' 12
   for ($i = 0; $i -lt 400; $i++) {
     $id = "session-demo-$i"
     $a = Get-HatIndex $id
     $b = Get-HatIndex $id
     Assert-Eq $a $b "hat hash not deterministic for $id"
-    Assert-True ($a -ge 0 -and $a -le 8) "hat index out of range: $a"
+    Assert-True ($a -ge 0 -and $a -le 11) "hat index out of range: $a"
     $seen[$a] = $true
   }
-  for ($i = 0; $i -lt 9; $i++) { Assert-True $seen[$i] "hat style $i never produced" }
+  for ($i = 0; $i -lt 12; $i++) { Assert-True $seen[$i] "hat style $i never produced" }
   $names = Get-ScriptLiteral 'HatNames'
-  Assert-Eq $names.Count 9 'HatNames length'
-  Assert-Eq $names[8] 'none' 'ninth hat style must be none (bare-headed)'
+  Assert-Eq $names.Count 12 'HatNames length'
+  Assert-Eq $names[8] 'rabbit_ears' 'ninth hat frame should be rabbit ears'
+  Assert-Eq $names[9] 'heart_band' 'tenth hat frame should be heart band'
+  Assert-Eq $names[10] 'sakura_pin' 'eleventh hat frame should be sakura pin'
+  Assert-Eq $names[11] 'none' 'twelfth hat style must stay none (bare-headed)'
 }
 
 Test-Case 'per-frame hat-follow delta counts match every animation' {
@@ -480,11 +493,19 @@ Test-Case 'v2.2 expansion art: wake stretch, curious look, chat talk/listen, sea
     Assert-Eq "$($sz.Width)x$($sz.Height)" '940x688' "refreshed holiday cutout size $bgName"
   }
   $libPngs = @(Get-ChildItem -LiteralPath (Join-Path $petDir '..\lib\assets') -Filter '*.png' -File)
-  Assert-Eq $libPngs.Count 16 'lib/assets should expose 16 hashed PNGs'
+  Assert-Eq $libPngs.Count 27 'lib/assets should expose 27 hashed PNGs (19 originals + 8 props)'
   Assert-True (@($libPngs | Where-Object { $_.Name -like 'whale_idle_extra_spritesheet-*' }).Count -eq 1) 'lib/assets missing idle extra sheet'
   Assert-True (@($libPngs | Where-Object { $_.Name -like 'whale_seated_fidget_spritesheet-*' }).Count -eq 1) 'lib/assets missing seated fidget sheet'
   Assert-True (@($libPngs | Where-Object { $_.Name -like 'effects_extra_spritesheet-*' }).Count -eq 1) 'lib/assets missing effects extra sheet'
   Assert-True (@($libPngs | Where-Object { $_.Name -like 'office_ambient_extras-*' }).Count -eq 1) 'lib/assets missing ambient extras'
+  Assert-True (@($libPngs | Where-Object { $_.Name -eq 'hats_spritesheet-6244e5419928.png' }).Count -eq 1) 'lib/assets missing v3.0 11-hat sheet'
+  foreach ($bg in @('office_bg-bdaeaad8d543.png', 'office_bg_christmas-8e651f64f634.png', 'office_bg_lunar_new_year-d7e839159e10.png', 'office_bg_halloween-1512fdf81d09.png', 'office_bg_mid_autumn-2e6b219e2b13.png', 'office_bg_valentine-b204a02b2849.png', 'office_bg_sakura_spring-3e2fbe2370c9.png')) {
+    Assert-True (@($libPngs | Where-Object { $_.Name -eq $bg }).Count -eq 1) "lib/assets missing $bg"
+  }
+  foreach ($prop in @('prop_water_cooler-05efc3f634c9.png', 'prop_coffee_machine-b46705e277f1.png', 'prop_christmas_tree-c7f9ff492fec.png', 'prop_kumquat_tree-686bed403edb.png', 'prop_jack_o_lantern-f1daea87bafe.png', 'prop_mooncakes_table-df34f296ca86.png', 'prop_rose_bouquet-e1f68b42c6d0.png', 'prop_sakura_bonsai-84984a7eecd4.png')) {
+    Assert-True (@($libPngs | Where-Object { $_.Name -eq $prop }).Count -eq 1) "lib/assets missing $prop"
+  }
+  Assert-True (-not (@($libPngs | Where-Object { $_.Name -like 'prop_water_cooler-*' -or $_.Name -like 'prop_coffee_machine-*' } | Where-Object { $_.Name -in @('prop_water_cooler-dffd3438fc0b.png', 'prop_coffee_machine-168fdc5f12f3.png') }))) 'stale v3.0 prop hashes still present'
 }
 
 Test-Case 'v0.4.1: hats follow off-duty whales, and idle departures open the sliding door near the doorway' {
@@ -547,6 +568,113 @@ Test-Case 'v0.4.3: 13 varied coworker dialogue groups with 4/6-line turns, per-l
   foreach ($sample in @('咖啡续杯？', '已第三杯', '想去看海', '那个 bug？', '差一行', '新同桌是谁呀？', '饭团也行', '记得喝水呀')) {
     Assert-True ($text.Contains($sample)) "new dialogue line missing: $sample"
   }
+}
+
+Test-Case 'v3.1 deco props: 8 centered defs, 14 user-picked floor slots, 6 theme props, decor mode + flip + dynamic stand' {
+  $text = [System.IO.File]::ReadAllText($petc, [System.Text.Encoding]::UTF8)
+  $defs = Get-ScriptLiteral 'PropDefs'
+  $slots = Get-ScriptLiteral 'PlacementSlots'
+  Assert-Eq $defs.Count 8 'PropDefs count'
+  Assert-Eq $slots.Count 14 'PlacementSlots count'
+  $slotSeen = @{}
+  foreach ($sp in $slots) {
+    $k = "$([int]$sp.x),$([int]$sp.y)"
+    Assert-True (-not $slotSeen.ContainsKey($k)) "duplicate slot $k"
+    $slotSeen[$k] = $true
+    Assert-True ([double]$sp.x -ge 220 -and [double]$sp.x -le 1110 -and [double]$sp.y -ge 250 -and [double]$sp.y -le 700) "slot out of office floor $k"
+  }
+  foreach ($known in @(@(660, 271), @(607, 297), @(342, 427), @(289, 453), @(236, 479), @(1084, 479), @(289, 505), @(342, 531), @(395, 557), @(448, 583), @(501, 609), @(554, 635), @(607, 661), @(660, 687))) {
+    Assert-True $slotSeen.ContainsKey("$($known[0]),$($known[1])") "missing measured floor slot $($known[0]),$($known[1])"
+  }
+  foreach ($bad in @(@(554, 323), @(1031, 505), @(819, 505), @(607, 401), @(872, 531), @(713, 453), @(978, 531))) {
+    Assert-True (-not $slotSeen.ContainsKey("$($bad[0]),$($bad[1])")) "unselected tile must not be a placement slot: $($bad[0]),$($bad[1])"
+  }
+  foreach ($id in @('water_cooler', 'coffee_machine', 'christmas_tree', 'kumquat_tree', 'jack_o_lantern', 'mooncakes_table', 'rose_bouquet', 'sakura_bonsai')) {
+    Assert-True ($defs.Contains($id)) "missing prop def $id"
+    $def = $defs[$id]
+    Assert-True (Test-Path -LiteralPath (Join-Path $petDir ([string]$def.file))) "prop file missing $id -> $($def.file)"
+    Assert-True ([double]$def.width -gt 0 -and [double]$def.height -gt 0 -and [double]$def.scale -gt 0) "prop size/scale invalid $id"
+    Assert-True ([Math]::Abs([double]$def.pivotX - ([double]$def.width / 2.0)) -lt 0.001) "pivotX must stay centered so mirror flip keeps the anchor: $id"
+    Assert-True ([int]$def.defaultSlot -ge 0 -and [int]$def.defaultSlot -lt $slots.Count) "defaultSlot out of range $id"
+  }
+  Assert-Eq ([double]$defs['water_cooler'].width) 36 'water cooler width (v3.1)'
+  Assert-Eq ([double]$defs['water_cooler'].height) 52 'water cooler height (v3.1)'
+  Assert-Eq ([double]$defs['water_cooler'].scale) 2.9 'water cooler render scale (v3.1)'
+  Assert-Eq ([int]$defs['water_cooler'].defaultSlot) 5 'water cooler default tile'
+  Assert-Eq ([int]$defs['coffee_machine'].defaultSlot) 2 'coffee machine default tile (#22 left-wall floor next to the tree)'
+  Assert-Eq ([int]$defs['christmas_tree'].defaultSlot) 3 'holiday props default to the left-wall tile'
+  Assert-Eq ([double]$defs['coffee_machine'].interactX) -52 'coffee interact offset x (v3.1)'
+  Assert-Eq ([double]$defs['coffee_machine'].interactY) 16 'coffee interact offset y'
+  Assert-Eq $defs['water_cooler'].kind 'facility' 'water cooler must be a facility'
+  Assert-Eq $defs['coffee_machine'].kind 'facility' 'coffee machine must be a facility'
+  $map = Get-ScriptLiteral 'ThemeHolidayProp'
+  Assert-Eq $map.Count 6 'holiday prop mapping count'
+  Assert-Eq $map['christmas'] 'christmas_tree' 'christmas prop'
+  Assert-Eq $map['lunar_new_year'] 'kumquat_tree' 'lunar new year prop'
+  Assert-Eq $map['halloween'] 'jack_o_lantern' 'halloween prop'
+  Assert-Eq $map['mid_autumn'] 'mooncakes_table' 'mid-autumn prop'
+  Assert-Eq $map['valentine'] 'rose_bouquet' 'valentine prop'
+  Assert-Eq $map['sakura_spring'] 'sakura_bonsai' 'sakura prop'
+  $labels = Get-ScriptLiteral 'ThemeLabels'
+  foreach ($t in @('auto', 'default', 'christmas', 'lunar_new_year', 'halloween', 'mid_autumn', 'valentine', 'sakura_spring')) {
+    Assert-True ($labels.ContainsKey($t)) "theme label missing $t"
+  }
+  Assert-True ($text.Contains("'mid_autumn', 'valentine', 'sakura_spring'")) 'theme menu must list the three new themes'
+  foreach ($needle in @('Initialize-Props', 'Update-PropVisuals', 'Get-PropAtPoint', 'Save-PropPositions', 'Reset-PropPositions', 'Sync-IdleDrinkTrips', '摆件归位', '装修模式', '完成装修', 'DebugDecorMode', 'Find-NearestFreeSlot', 'Update-SlotVisuals', 'Set-DecorMode', 'Resolve-PropCollisions', 'PropFlipX', 'for ($f = 0; $f -lt 11; $f++)')) {
+    Assert-True ($text.Contains($needle)) "v3.1 integration missing: $needle"
+  }
+  Assert-True (-not $text.Contains('Clamp-PropPosition')) 'old free-floating clamp should be gone'
+  Assert-True ($text.Contains('if (-not $script:DecorMode) { $e.Handled = $true; return }')) 'normal mode must not drag props'
+  Assert-True ($text.Contains('Find-NearestFreeSlot $wantX $wantY $dragId')) 'decor drag must snap to the nearest free floor tile'
+  Assert-True ($text.Contains('flip = -not [bool]$propSlot.flip')) 'clicking a prop in decor mode must toggle mirror'
+  Assert-True ($text.Contains("`$propSlot = `$script:PropState[`$dragId]")) 'decor click uses the clicked prop state'
+  Assert-True ($text.Contains('$visible = ([string]$def.theme -eq [string]$script:ThemeName)')) 'holiday prop visibility must compare its theme key with the active theme name'
+  Assert-True ($text.Contains('$isVisible = ([string]$def.theme -eq [string]$script:ThemeName)')) 'collision resolution must use the same holiday theme visibility rule'
+  $startDecision = Get-FunctionText 'Start-IdleNextDecision'
+  Assert-True ($startDecision.Contains('Start-IdleDrinkTrip')) 'drink decisions must use dynamic facility routing'
+  $drinkRoute = Get-FunctionText 'Get-IdleDrinkRoute'
+  Assert-True ($drinkRoute.Contains('Get-StandPoint') -and $drinkRoute.Contains('Get-IdleNearestNodeKey')) 'drink route must resolve live stand point via network gateway'
+  $ambient = Get-FunctionText 'Update-AmbientLife'
+  Assert-True ($ambient.Contains("PropState['water_cooler']")) 'cooler bubbles must follow the placed water cooler'
+  Assert-True ($text.Contains('Sync-IdleDrinkTrips $dragId (Get-PetNowMs)')) 'dropping a facility should retarget active drink trips'
+
+  # Slot snapping: nearest measured floor tile for legacy/default anchors.
+  $script:PlacementSlots = $slots
+  Invoke-Expression (Get-FunctionText 'Find-NearestSlot')
+  Assert-Eq (Find-NearestSlot 274.0 468.0) 3 'old holiday anchor snaps to left-wall tile'
+  Assert-Eq (Find-NearestSlot 1076.0 470.0) 5 'water default snaps to right-wall tile'
+  Assert-Eq (Find-NearestSlot 968.0 532.0) 5 'old coffee anchor now snaps to the nearest remaining tile (#45)'
+
+  # Dynamic stand point = live facility position + interact_offset_native.
+  $script:PropDefs = $defs
+  $script:PropState = @{
+    water_cooler = @{ x = 500.0; y = 400.0; slot = 5; flip = $false }
+    coffee_machine = @{ x = 342.0; y = 427.0; slot = 2; flip = $false }
+  }
+  Invoke-Expression (Get-FunctionText 'Get-StandPoint')
+  $stand = Get-StandPoint 'water_cooler'
+  Assert-True ([Math]::Abs([double]$stand.x - 452.0) -lt 0.001 -and [Math]::Abs([double]$stand.y - 416.0) -lt 0.001) "dynamic water stand mismatch: $($stand.x),$($stand.y)"
+  $standCoffee = Get-StandPoint 'coffee_machine'
+  Assert-True ([Math]::Abs([double]$standCoffee.x - 290.0) -lt 0.001 -and [Math]::Abs([double]$standCoffee.y - 443.0) -lt 0.001) "dynamic coffee stand mismatch: $($standCoffee.x),$($standCoffee.y)"
+  $ws = $slots[5]
+  $script:PropState['water_cooler'] = @{ x = [double]$ws.x; y = [double]$ws.y; slot = 5; flip = $false }
+  $standDefault = Get-StandPoint 'water_cooler'
+  Assert-True ([Math]::Abs([double]$standDefault.x - 1036.0) -lt 0.001 -and [Math]::Abs([double]$standDefault.y - 495.0) -lt 0.001) "default water stand mismatch: $($standDefault.x),$($standDefault.y)"
+  # Mirroring is visual only: the stand point does not jump sides.
+  $script:PropState['water_cooler'].flip = $true
+  $standFlipped = Get-StandPoint 'water_cooler'
+  Assert-True ([Math]::Abs([double]$standFlipped.x - 1036.0) -lt 0.001 -and [Math]::Abs([double]$standFlipped.y - 495.0) -lt 0.001) 'mirror flip must not move the drink stand'
+
+  # A tile already occupied by a visible prop is skipped while snapping another prop.
+  $script:PropOrder = Get-ScriptLiteral 'PropOrder'
+  $script:PropState['water_cooler'] = @{ x = 1084.0; y = 479.0; slot = 5; flip = $false }
+  $script:PropImgs = @{
+    water_cooler = @{ Visibility = 'Visible' }
+    coffee_machine = @{ Visibility = 'Collapsed' }
+  }
+  Invoke-Expression (Get-FunctionText 'Find-NearestFreeSlot')
+  $free = Find-NearestFreeSlot 974.0 532.0 'coffee_machine'
+  Assert-Eq $free 13 'occupied tile 5 must be skipped; nearest free selected tile is 13'
 }
 
 # ---------------------------------------------------------------------------
