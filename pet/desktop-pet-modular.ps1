@@ -287,7 +287,7 @@ $script:NapSpots = @(
 # default anchors below, and decor/grid mode is disabled (see Set-DecorMode).
 $script:PlacementSlots = @(
   @{ x = 1140.0; y = 500.0 }  # 0 water cooler default: far right corner (user layout)
-  @{ x = 636.0; y = 294.0 }   # 1 coffee machine default (v3.4 config)
+  @{ x = 525.0; y = 308.0 }   # 1 coffee machine default: top wall left of whiteboard (user layout)
   @{ x = 252.0; y = 496.0 }   # 2 holiday prop default (v3.4 config)
 )
 $script:PropDefs = [ordered]@{
@@ -428,9 +428,9 @@ function New-Point([double]$x, [double]$y) { return @{ x = $x; y = $y } }
 # so the whale's ground anchor is 20 native px below the desk anchor and sorts
 # in front of it (WhaleScale 4.4 per 起司). Monitor center = desk pivot + (12,-121).
 $script:Stations = @(
-  @{ seatX = 708.0; seatY = 401.0; seatZ = 431.0; monX = 782.0; monY = 284.0; path = @((New-Point 455 360), (New-Point 560 405), (New-Point 650 425), (New-Point 708 401)) }
-  @{ seatX = 833.0; seatY = 463.0; seatZ = 493.0; monX = 907.0; monY = 346.0; path = @((New-Point 455 360), (New-Point 560 430), (New-Point 760 470), (New-Point 833 463)) }
-  @{ seatX = 958.0; seatY = 526.0; seatZ = 556.0; monX = 1032.0; monY = 409.0; path = @((New-Point 455 360), (New-Point 640 480), (New-Point 880 530), (New-Point 958 526)) }
+  @{ seatX = 638.0; seatY = 368.0; seatZ = 398.0; monX = 712.0; monY = 251.0; path = @((New-Point 455 360), (New-Point 560 405), (New-Point 590 395), (New-Point 638 368)) }
+  @{ seatX = 763.0; seatY = 430.0; seatZ = 460.0; monX = 837.0; monY = 313.0; path = @((New-Point 455 360), (New-Point 560 430), (New-Point 720 450), (New-Point 763 430)) }
+  @{ seatX = 888.0; seatY = 493.0; seatZ = 523.0; monX = 962.0; monY = 376.0; path = @((New-Point 455 360), (New-Point 640 480), (New-Point 860 510), (New-Point 888 493)) }
   @{ seatX = 373.0; seatY = 494.0; seatZ = 524.0; monX = 447.0; monY = 377.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 373 494)) }
   @{ seatX = 498.0; seatY = 557.0; seatZ = 587.0; monX = 572.0; monY = 440.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 470 530), (New-Point 498 557)) }
   @{ seatX = 623.0; seatY = 619.0; seatZ = 649.0; monX = 697.0; monY = 502.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 520 590), (New-Point 623 619)) }
@@ -3070,9 +3070,9 @@ try {
   # EXPERIMENTAL v3.4 modular desks: six fixed desk sprites anchored at the
   # pack's recommended pivots, z-index = ground anchor Y (same list as props/whales).
   $deskDefs = @(
-    @{ file = 'desk_plant.png'; x = 770.0; y = 405.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
-    @{ file = 'desk_clean.png'; x = 895.0; y = 467.0; width = 188.0; height = 184.0; pivotX = 94.0; pivotY = 161.0 }
-    @{ file = 'desk_plant.png'; x = 1020.0; y = 530.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
+    @{ file = 'desk_plant.png'; x = 700.0; y = 372.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
+    @{ file = 'desk_clean.png'; x = 825.0; y = 434.0; width = 188.0; height = 184.0; pivotX = 94.0; pivotY = 161.0 }
+    @{ file = 'desk_plant.png'; x = 950.0; y = 497.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
     @{ file = 'desk_clean.png'; x = 435.0; y = 498.0; width = 188.0; height = 184.0; pivotX = 94.0; pivotY = 161.0 }
     @{ file = 'desk_plant.png'; x = 560.0; y = 561.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
     @{ file = 'desk_clean.png'; x = 685.0; y = 623.0; width = 188.0; height = 184.0; pivotX = 94.0; pivotY = 161.0 }
