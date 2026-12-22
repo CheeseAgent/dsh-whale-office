@@ -285,45 +285,82 @@ $script:NapSpots = @(
 # old 14 user-picked tile slots were calibrated to the old smaller room and do
 # not apply here. For this first try the prop system keeps only the three
 # default anchors below, and decor/grid mode is disabled (see Set-DecorMode).
+# Drag targets for furniture placement: 35 floor tile centres (detected from
+# room_empty_base.png seam lattice, tile 111x55.5), filtered to those whose
+# centre lies inside the visible floor polygon and clear of the six fixed desk
+# footprints. Props snap only to these anchors, so they can never be dragged
+# onto a wall / door / desk.
 $script:PlacementSlots = @(
-  @{ x = 1140.0; y = 500.0 }  # 0 water cooler default: far right corner (user layout)
-  @{ x = 560.0; y = 330.0 }   # 1 coffee machine default: grounded top-left floor below whiteboard, clear of desk0
-  @{ x = 252.0; y = 496.0 }   # 2 holiday prop default (v3.4 config)
+  @{ x = 1055.5; y = 464.2 }   # slot 0 (tile 1)
+  @{ x = 1111.5; y = 492.2 }   # slot 1 (tile 2)
+  @{ x = 1056.5; y = 519.8 }   # slot 2 (tile 3)
+  @{ x = 553.5; y = 323.2 }   # slot 3 (tile 4)
+  @{ x = 721.5; y = 407.2 }   # slot 4 (tile 5)
+  @{ x = 833.5; y = 463.2 }   # slot 5 (tile 6)
+  @{ x = 1001.5; y = 547.2 }   # slot 6 (tile 7)
+  @{ x = 554.5; y = 378.8 }   # slot 7 (tile 8)
+  @{ x = 666.5; y = 434.8 }   # slot 8 (tile 9)
+  @{ x = 778.5; y = 490.8 }   # slot 9 (tile 10)
+  @{ x = 834.5; y = 518.8 }   # slot 10 (tile 11)
+  @{ x = 890.5; y = 546.8 }   # slot 11 (tile 12)
+  @{ x = 946.5; y = 574.8 }   # slot 12 (tile 13)
+  @{ x = 779.5; y = 546.2 }   # slot 13 (tile 14)
+  @{ x = 835.5; y = 574.2 }   # slot 14 (tile 15)
+  @{ x = 891.5; y = 602.2 }   # slot 15 (tile 16)
+  @{ x = 780.5; y = 601.8 }   # slot 16 (tile 17)
+  @{ x = 836.5; y = 629.8 }   # slot 17 (tile 18)
+  @{ x = 333.5; y = 433.2 }   # slot 18 (tile 19)
+  @{ x = 781.5; y = 657.2 }   # slot 19 (tile 20)
+  @{ x = 278.5; y = 460.8 }   # slot 20 (tile 21)
+  @{ x = 334.5; y = 488.8 }   # slot 21 (tile 22)
+  @{ x = 446.5; y = 544.8 }   # slot 22 (tile 23)
+  @{ x = 558.5; y = 600.8 }   # slot 23 (tile 24)
+  @{ x = 670.5; y = 656.8 }   # slot 24 (tile 25)
+  @{ x = 726.5; y = 684.8 }   # slot 25 (tile 26)
+  @{ x = 223.5; y = 488.2 }   # slot 26 (tile 27)
+  @{ x = 279.5; y = 516.2 }   # slot 27 (tile 28)
+  @{ x = 335.5; y = 544.2 }   # slot 28 (tile 29)
+  @{ x = 391.5; y = 572.2 }   # slot 29 (tile 30)
+  @{ x = 447.5; y = 600.2 }   # slot 30 (tile 31)
+  @{ x = 503.5; y = 628.2 }   # slot 31 (tile 32)
+  @{ x = 559.5; y = 656.2 }   # slot 32 (tile 33)
+  @{ x = 615.5; y = 684.2 }   # slot 33 (tile 34)
+  @{ x = 671.5; y = 712.2 }   # slot 34 (tile 35)
 )
 $script:PropDefs = [ordered]@{
   water_cooler = @{
     id = 'water_cooler'; kind = 'facility'; label = '饮水机'; file = 'props_v32\prop_water_cooler.png'
-    width = 68.0; height = 126.0; pivotX = 34.0; pivotY = 114.0; scale = 1.0; defaultSlot = 0
+    width = 68.0; height = 126.0; pivotX = 34.0; pivotY = 114.0; scale = 1.0; defaultSlot = 1
     interactX = -48.0; interactY = 16.0; drinkLabel = '接水中'; walkLabel = '去接水中'
   }
   coffee_machine = @{
     id = 'coffee_machine'; kind = 'facility'; label = '咖啡机'; file = 'props_v32\prop_coffee_machine.png'
-    width = 94.0; height = 126.0; pivotX = 47.0; pivotY = 114.0; scale = 1.0; defaultSlot = 1
+    width = 94.0; height = 126.0; pivotX = 47.0; pivotY = 114.0; scale = 1.0; defaultSlot = 3
     interactX = -52.0; interactY = 16.0; drinkLabel = '喝咖啡中'; walkLabel = '去喝咖啡'
   }
   christmas_tree = @{
     id = 'christmas_tree'; kind = 'holiday'; theme = 'christmas'; label = '圣诞树'; file = 'props_v32\prop_christmas_tree.png'
-    width = 92.0; height = 134.0; pivotX = 45.0; pivotY = 122.0; scale = 1.0; defaultSlot = 2
+    width = 92.0; height = 134.0; pivotX = 45.0; pivotY = 122.0; scale = 1.0; defaultSlot = 26
   }
   kumquat_tree = @{
     id = 'kumquat_tree'; kind = 'holiday'; theme = 'lunar_new_year'; label = '年橘盆栽'; file = 'props_v32\prop_kumquat_tree.png'
-    width = 94.0; height = 120.0; pivotX = 46.0; pivotY = 108.0; scale = 1.0; defaultSlot = 2
+    width = 94.0; height = 120.0; pivotX = 46.0; pivotY = 108.0; scale = 1.0; defaultSlot = 26
   }
   jack_o_lantern = @{
     id = 'jack_o_lantern'; kind = 'holiday'; theme = 'halloween'; label = '南瓜灯'; file = 'props_v32\prop_jack_o_lantern.png'
-    width = 78.0; height = 70.0; pivotX = 38.0; pivotY = 58.0; scale = 1.0; defaultSlot = 2
+    width = 78.0; height = 70.0; pivotX = 38.0; pivotY = 58.0; scale = 1.0; defaultSlot = 26
   }
   mooncakes_table = @{
     id = 'mooncakes_table'; kind = 'holiday'; theme = 'mid_autumn'; label = '月饼茶几'; file = 'props_v32\prop_mooncakes_table.png'
-    width = 139.0; height = 102.0; pivotX = 69.0; pivotY = 90.0; scale = 1.0; defaultSlot = 2
+    width = 139.0; height = 102.0; pivotX = 69.0; pivotY = 90.0; scale = 1.0; defaultSlot = 26
   }
   rose_bouquet = @{
     id = 'rose_bouquet'; kind = 'holiday'; theme = 'valentine'; label = '玫瑰花瓶'; file = 'props_v32\prop_rose_bouquet.png'
-    width = 92.0; height = 106.0; pivotX = 45.0; pivotY = 94.0; scale = 1.0; defaultSlot = 2
+    width = 92.0; height = 106.0; pivotX = 45.0; pivotY = 94.0; scale = 1.0; defaultSlot = 26
   }
   sakura_bonsai = @{
     id = 'sakura_bonsai'; kind = 'holiday'; theme = 'sakura_spring'; label = '樱花盆景'; file = 'props_v32\prop_sakura_bonsai.png'
-    width = 108.0; height = 116.0; pivotX = 54.0; pivotY = 104.0; scale = 1.0; defaultSlot = 2
+    width = 108.0; height = 116.0; pivotX = 54.0; pivotY = 104.0; scale = 1.0; defaultSlot = 26
   }
 }
 $script:PropOrder = @('water_cooler', 'coffee_machine', 'christmas_tree', 'kumquat_tree', 'jack_o_lantern', 'mooncakes_table', 'rose_bouquet', 'sakura_bonsai')
@@ -338,7 +375,7 @@ $script:PropDragId = ''
 $script:PropDragging = $false
 $script:PropDragOffX = 0.0
 $script:PropDragOffY = 0.0
-$script:PropPosFile = Join-Path $env:LOCALAPPDATA 'dsh-whale-pet\props.json'
+$script:PropPosFile = Join-Path $env:LOCALAPPDATA 'dsh-whale-pet\furniture.json'
 $script:DecorMode = $false
 $script:DecorMenuItem = $null
 $script:DecorHint = $null
@@ -725,8 +762,6 @@ function Update-SlotVisuals {
 }
 
 function Set-DecorMode([bool]$on) {
-  Write-PetLog 'decor mode disabled in modular experimental build'
-  return
   $script:DecorMode = [bool]$on
   if (-not $script:DecorMode) {
     $script:PropDragId = ''
@@ -881,9 +916,7 @@ function Initialize-Props {
     $slot = [int]$def.defaultSlot
     if ($slot -lt 0 -or $slot -ge $script:PlacementSlots.Count) { $slot = 0 }
     $flip = $false
-    # EXPERIMENTAL: old v3.1 props.json slot indices are incompatible with the
-    # v3.4 config anchors; ignore saved positions and use pack defaults + no flip.
-    if ($false -and $savedProps) {
+    if ($savedProps) {
       try {
         $sv = $savedProps.PSObject.Properties[$propId]
         if ($sv -and $sv.Value) {
@@ -947,10 +980,10 @@ function Initialize-Props {
     # Do not go back to points centred on (0,0): Canvas then subtracts the
     # half-size twice and every tile renders one isometric step (-53,-26
     # native px) up-left, which looked like the whole grid was off by one.
-    [void]$pts.Add((New-Object System.Windows.Point(13.25, 0.0)))
-    [void]$pts.Add((New-Object System.Windows.Point(26.5, 6.5)))
-    [void]$pts.Add((New-Object System.Windows.Point(13.25, 13.0)))
-    [void]$pts.Add((New-Object System.Windows.Point(0.0, 6.5)))
+    [void]$pts.Add((New-Object System.Windows.Point(13.875, 0.0)))
+    [void]$pts.Add((New-Object System.Windows.Point(27.75, 6.9375)))
+    [void]$pts.Add((New-Object System.Windows.Point(13.875, 13.875)))
+    [void]$pts.Add((New-Object System.Windows.Point(0.0, 6.9375)))
     $poly.Points = $pts
     $poly.StrokeThickness = 1.0
     $poly.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(0, 0, 0, 0))
@@ -959,8 +992,8 @@ function Initialize-Props {
     $poly.Visibility = [System.Windows.Visibility]::Collapsed
     $cx = ([double]$slotDef.x - $script:CropX) * $script:S
     $cy = ([double]$slotDef.y - $script:CropY) * $script:S
-    [System.Windows.Controls.Canvas]::SetLeft($poly, $cx - 13.25)
-    [System.Windows.Controls.Canvas]::SetTop($poly, $cy - 6.5)
+    [System.Windows.Controls.Canvas]::SetLeft($poly, $cx - 13.875)
+    [System.Windows.Controls.Canvas]::SetTop($poly, $cy - 6.9375)
     [System.Windows.Controls.Panel]::SetZIndex($poly, 3)
     [void]$canvas.Children.Add($poly)
     $script:SlotShapes += $poly
