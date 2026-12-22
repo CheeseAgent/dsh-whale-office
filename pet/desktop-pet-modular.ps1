@@ -398,7 +398,7 @@ $script:PropDefs = [ordered]@{
   }
   mooncakes_table = @{
     id = 'mooncakes_table'; kind = 'holiday'; theme = 'mid_autumn'; label = '月饼茶几'; file = 'props_v32\prop_mooncakes_table.png'
-    width = 139.0; height = 102.0; pivotX = 69.5; pivotY = 89.0; scale = 1.0; defaultSlot = 60
+    width = 139.0; height = 102.0; pivotX = 69.5; pivotY = 89.0; scale = 1.0; defaultSlot = 60; footprint = @(@{ dx = 55.5; dy = -27.75 })
   }
   rose_bouquet = @{
     id = 'rose_bouquet'; kind = 'holiday'; theme = 'valentine'; label = '玫瑰花瓶'; file = 'props_v32\prop_rose_bouquet.png'
@@ -735,6 +735,31 @@ function Get-PetNowMs {
   return $script:Watch.Elapsed.TotalMilliseconds + $script:ClockOffsetMs
 }
 
+# Returns every tile index occupied by a prop anchored at $slotIndex. Most
+# props cover a single tile; wide props (mooncakes_table) declare footprint
+# offsets in native tile units (dx/dy from the anchor tile centre). If any
+# footprint tile is not a legal floor tile the anchor is invalid -> empty array.
+function Get-PropFootprintSlots([string]$propId, [int]$slotIndex) {
+  $result = New-Object System.Collections.ArrayList
+  if ($slotIndex -lt 0 -or $slotIndex -ge $script:PlacementSlots.Count) { return @() }
+  [void]$result.Add($slotIndex)
+  $def = $script:PropDefs[$propId]
+  if (-not $def -or -not $def.footprint) { return @($result.ToArray()) }
+  $base = $script:PlacementSlots[$slotIndex]
+  foreach ($off in @($def.footprint)) {
+    $tx = [double]$base.x + [double]$off.dx
+    $ty = [double]$base.y + [double]$off.dy
+    $found = -1
+    for ($i = 0; $i -lt $script:PlacementSlots.Count; $i++) {
+      $sp = $script:PlacementSlots[$i]
+      if ([Math]::Abs([double]$sp.x - $tx) -le 1.0 -and [Math]::Abs([double]$sp.y - $ty) -le 1.0) { $found = $i; break }
+    }
+    if ($found -lt 0) { return @() }
+    if (-not $result.Contains($found)) { [void]$result.Add($found) }
+  }
+  return @($result.ToArray())
+}
+
 function Find-NearestSlot([double]$x, [double]$y) {
   $occupied = @{}
   foreach ($fo in $script:FixedOccupiedSlots) { $occupied[[int]$fo] = $true }
@@ -759,12 +784,19 @@ function Find-NearestFreeSlot([double]$x, [double]$y, [string]$exceptId) {
     $img = $script:PropImgs[$propId]
     if (-not $img -or [string]$img.Visibility -ne 'Visible') { continue }
     $st = $script:PropState[$propId]
-    if ($st) { $occupied[[int]$st.slot] = $true }
+    if ($st) {
+      foreach ($fs in @(Get-PropFootprintSlots $propId ([int]$st.slot))) { $occupied[[int]$fs] = $true }
+    }
   }
   $best = -1
   $bestD = [double]::MaxValue
   for ($si = 0; $si -lt $script:PlacementSlots.Count; $si++) {
     if ($occupied.ContainsKey($si)) { continue }
+    $candTiles = @(Get-PropFootprintSlots $exceptId $si)
+    if ($candTiles.Count -eq 0) { continue }
+    $bad = $false
+    foreach ($ct in $candTiles) { if ($occupied.ContainsKey([int]$ct)) { $bad = $true; break } }
+    if ($bad) { continue }
     $sp = $script:PlacementSlots[$si]
     $dx = [double]$sp.x - $x
     $dy = [double]$sp.y - $y
@@ -790,13 +822,17 @@ function Update-SlotVisuals {
     $img = $script:PropImgs[$propId]
     if (-not $img -or $img.Visibility -ne [System.Windows.Visibility]::Visible) { continue }
     $st = $script:PropState[$propId]
-    if ($st) { $occupied[[int]$st.slot] = $true }
+    if ($st) {
+      foreach ($fs in @(Get-PropFootprintSlots $propId ([int]$st.slot))) { $occupied[[int]$fs] = $true }
+    }
   }
   foreach ($fo in $script:FixedOccupiedSlots) { $occupied[[int]$fo] = $true }
+  $targetFoot = @()
+  if ([int]$script:SlotTarget -ge 0 -and $script:PropDragId) { $targetFoot = @(Get-PropFootprintSlots ([string]$script:PropDragId) ([int]$script:SlotTarget)) }
   for ($si = 0; $si -lt $script:SlotShapes.Count; $si++) {
     $poly = $script:SlotShapes[$si]
     $poly.Visibility = [System.Windows.Visibility]::Visible
-    if ($si -eq [int]$script:SlotTarget) {
+    if (($si -eq [int]$script:SlotTarget) -or ($targetFoot -contains $si)) {
       $poly.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(130, 255, 205, 84))
       $poly.Stroke = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(250, 255, 244, 200))
       $poly.StrokeThickness = 1.7
@@ -935,8 +971,11 @@ function Reset-PropPositions {
 
 function Resolve-PropCollisions {
   # Only props visible right now (2 facilities + the active theme's holiday
-  # prop) can occupy the same tile at once. Earlier props win; a later holiday
-  # prop pushed off its saved tile is moved to the nearest free tile.
+  # prop) can occupy floor tiles at once. A prop claims every tile in its
+  # footprint (mooncakes_table claims two adjacent tiles); fixed desk/chair
+  # ground contacts are pre-reserved. Earlier props win; a later holiday prop
+  # pushed off its saved tiles is moved to the nearest anchor whose full
+  # footprint is still free.
   $used = @{}
   foreach ($fo in $script:FixedOccupiedSlots) { $used[[int]$fo] = $true }
   foreach ($propId in $script:PropOrder) {
@@ -950,25 +989,37 @@ function Resolve-PropCollisions {
     if (-not $isVisible) { continue }
     $slot = [int]$st.slot
     if ($slot -lt 0 -or $slot -ge $script:PlacementSlots.Count) { $slot = [int]$def.defaultSlot }
-    if ($used.ContainsKey($slot)) {
+    $tiles = @(Get-PropFootprintSlots $propId $slot)
+    $conflict = ($tiles.Count -eq 0)
+    if (-not $conflict) {
+      foreach ($t in $tiles) { if ($used.ContainsKey([int]$t)) { $conflict = $true; break } }
+    }
+    if ($conflict) {
       $base = $script:PlacementSlots[$slot]
       $best = -1
       $bestD = [double]::MaxValue
       for ($si = 0; $si -lt $script:PlacementSlots.Count; $si++) {
-        if ($used.ContainsKey($si)) { continue }
+        $ct = @(Get-PropFootprintSlots $propId $si)
+        if ($ct.Count -eq 0) { continue }
+        $bad = $false
+        foreach ($t in $ct) { if ($used.ContainsKey([int]$t)) { $bad = $true; break } }
+        if ($bad) { continue }
         $sp2 = $script:PlacementSlots[$si]
         $dx = [double]$sp2.x - [double]$base.x
         $dy = [double]$sp2.y - [double]$base.y
         $d = $dx * $dx + $dy * $dy
         if ($d -lt $bestD) { $bestD = $d; $best = $si }
       }
-      if ($best -ge 0) { $slot = $best }
+      if ($best -ge 0) {
+        $slot = $best
+        $tiles = @(Get-PropFootprintSlots $propId $slot)
+      }
     }
     $sp = $script:PlacementSlots[$slot]
     $st.slot = $slot
     $st.x = [double]$sp.x
     $st.y = [double]$sp.y
-    $used[$slot] = $true
+    foreach ($t in $tiles) { $used[[int]$t] = $true }
   }
 }
 
