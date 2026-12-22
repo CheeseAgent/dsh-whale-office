@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PET_DIR = path.join(HERE, 'pet')
-const PET_SCRIPT = path.join(PET_DIR, 'desktop-pet.ps1')
+const PET_SCRIPT = path.join(PET_DIR, 'desktop-pet-modular.ps1')
 const PORTS = Array.from({ length: 14 }, (_, index) => 39527 + index)
 const KNOWN_STATES = new Set(['approval', 'question', 'waiting', 'running', 'done', 'failed', 'idle'])
 const KNOWN_SUB_STATES = new Set(['typing', 'waiting_approval'])
