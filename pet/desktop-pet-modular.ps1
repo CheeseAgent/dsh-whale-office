@@ -287,7 +287,7 @@ $script:NapSpots = @(
 # default anchors below, and decor/grid mode is disabled (see Set-DecorMode).
 $script:PlacementSlots = @(
   @{ x = 1140.0; y = 500.0 }  # 0 water cooler default: far right corner (user layout)
-  @{ x = 525.0; y = 308.0 }   # 1 coffee machine default: top wall left of whiteboard (user layout)
+  @{ x = 560.0; y = 330.0 }   # 1 coffee machine default: grounded top-left floor below whiteboard, clear of desk0
   @{ x = 252.0; y = 496.0 }   # 2 holiday prop default (v3.4 config)
 )
 $script:PropDefs = [ordered]@{
