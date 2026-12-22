@@ -429,11 +429,11 @@ function New-Point([double]$x, [double]$y) { return @{ x = $x; y = $y } }
 # in front of it (WhaleScale 4.4 per 起司). Monitor center = desk pivot + (12,-121).
 $script:Stations = @(
   @{ seatX = 767.0; seatY = 425.0; monX = 834.0; monY = 284.0; path = @((New-Point 455 360), (New-Point 560 405), (New-Point 690 430), (New-Point 767 425)) }
-  @{ seatX = 867.0; seatY = 475.0; monX = 934.0; monY = 334.0; path = @((New-Point 455 360), (New-Point 560 430), (New-Point 790 490), (New-Point 867 475)) }
-  @{ seatX = 967.0; seatY = 525.0; monX = 1034.0; monY = 384.0; path = @((New-Point 455 360), (New-Point 640 480), (New-Point 880 540), (New-Point 967 525)) }
+  @{ seatX = 892.0; seatY = 487.0; monX = 959.0; monY = 346.0; path = @((New-Point 455 360), (New-Point 560 430), (New-Point 800 495), (New-Point 892 487)) }
+  @{ seatX = 1017.0; seatY = 550.0; monX = 1084.0; monY = 409.0; path = @((New-Point 455 360), (New-Point 640 480), (New-Point 890 550), (New-Point 1017 550)) }
   @{ seatX = 380.0; seatY = 518.0; monX = 447.0; monY = 377.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 380 518)) }
-  @{ seatX = 480.0; seatY = 568.0; monX = 547.0; monY = 427.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 460 540), (New-Point 480 568)) }
-  @{ seatX = 580.0; seatY = 618.0; monX = 647.0; monY = 477.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 500 590), (New-Point 580 618)) }
+  @{ seatX = 505.0; seatY = 581.0; monX = 572.0; monY = 440.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 470 545), (New-Point 505 581)) }
+  @{ seatX = 630.0; seatY = 643.0; monX = 697.0; monY = 502.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 520 600), (New-Point 630 643)) }
 )
 
 foreach ($station in $script:Stations) {
@@ -3071,11 +3071,11 @@ try {
   # pack's recommended pivots, z-index = ground anchor Y (same list as props/whales).
   $deskDefs = @(
     @{ file = 'desk_plant.png'; x = 822.0; y = 405.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
-    @{ file = 'desk_clean.png'; x = 922.0; y = 455.0; width = 188.0; height = 184.0; pivotX = 94.0; pivotY = 161.0 }
-    @{ file = 'desk_plant.png'; x = 1022.0; y = 505.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
+    @{ file = 'desk_clean.png'; x = 947.0; y = 467.0; width = 188.0; height = 184.0; pivotX = 94.0; pivotY = 161.0 }
+    @{ file = 'desk_plant.png'; x = 1072.0; y = 530.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
     @{ file = 'desk_clean.png'; x = 435.0; y = 498.0; width = 188.0; height = 184.0; pivotX = 94.0; pivotY = 161.0 }
-    @{ file = 'desk_plant.png'; x = 535.0; y = 548.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
-    @{ file = 'desk_clean.png'; x = 635.0; y = 598.0; width = 188.0; height = 184.0; pivotX = 94.0; pivotY = 161.0 }
+    @{ file = 'desk_plant.png'; x = 560.0; y = 561.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
+    @{ file = 'desk_clean.png'; x = 685.0; y = 623.0; width = 188.0; height = 184.0; pivotX = 94.0; pivotY = 161.0 }
   )
   $script:DeskImgs = @()
   foreach ($dd in $deskDefs) {
