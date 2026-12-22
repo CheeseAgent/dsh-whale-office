@@ -510,14 +510,83 @@ function New-Point([double]$x, [double]$y) { return @{ x = $x; y = $y } }
 # v3.4 modular workstation anchors: seat = recommended desk pivot + (-55,+20)
 # so the whale's ground anchor is 20 native px below the desk anchor and sorts
 # in front of it (WhaleScale 4.4 per 起司). Monitor center = desk pivot + (12,-121).
+# v3.5 workstation drag: deskX/deskY are the ONLY stored anchors; seat, monitor,
+# hit box, sub-whale bases and occupied tiles are derived by Update-StationLayout.
 $script:Stations = @(
-  @{ seatX = 638.0; seatY = 368.0; seatZ = 398.0; monX = 712.0; monY = 251.0; path = @((New-Point 455 360), (New-Point 560 405), (New-Point 590 395), (New-Point 638 368)) }
-  @{ seatX = 763.0; seatY = 430.0; seatZ = 460.0; monX = 837.0; monY = 313.0; path = @((New-Point 455 360), (New-Point 560 430), (New-Point 720 450), (New-Point 763 430)) }
-  @{ seatX = 888.0; seatY = 493.0; seatZ = 523.0; monX = 962.0; monY = 376.0; path = @((New-Point 455 360), (New-Point 640 480), (New-Point 860 510), (New-Point 888 493)) }
-  @{ seatX = 373.0; seatY = 494.0; seatZ = 524.0; monX = 447.0; monY = 377.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 373 494)) }
-  @{ seatX = 498.0; seatY = 557.0; seatZ = 587.0; monX = 572.0; monY = 440.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 470 530), (New-Point 498 557)) }
-  @{ seatX = 623.0; seatY = 619.0; seatZ = 649.0; monX = 697.0; monY = 502.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 520 590), (New-Point 623 619)) }
+  @{ deskX = 700.0; deskY = 372.0; seatX = 638.0; seatY = 368.0; seatZ = 398.0; monX = 712.0; monY = 251.0; path = @((New-Point 455 360), (New-Point 560 405), (New-Point 590 395), (New-Point 638 368)) }
+  @{ deskX = 825.0; deskY = 434.0; seatX = 763.0; seatY = 430.0; seatZ = 460.0; monX = 837.0; monY = 313.0; path = @((New-Point 455 360), (New-Point 560 430), (New-Point 720 450), (New-Point 763 430)) }
+  @{ deskX = 950.0; deskY = 497.0; seatX = 888.0; seatY = 493.0; seatZ = 523.0; monX = 962.0; monY = 376.0; path = @((New-Point 455 360), (New-Point 640 480), (New-Point 860 510), (New-Point 888 493)) }
+  @{ deskX = 435.0; deskY = 498.0; seatX = 373.0; seatY = 494.0; seatZ = 524.0; monX = 447.0; monY = 377.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 373 494)) }
+  @{ deskX = 560.0; deskY = 561.0; seatX = 498.0; seatY = 557.0; seatZ = 587.0; monX = 572.0; monY = 440.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 470 530), (New-Point 498 557)) }
+  @{ deskX = 685.0; deskY = 623.0; seatX = 623.0; seatY = 619.0; seatZ = 649.0; monX = 697.0; monY = 502.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 520 590), (New-Point 623 619)) }
 )
+$script:StationSaveFile = Join-Path $env:LOCALAPPDATA 'dsh-whale-pet\workstations_v1.json'
+
+function Set-StationGeometry([int]$i, [double]$dx, [double]$dy) {
+  $st = $script:Stations[$i]
+  if (-not $st) { return }
+  $st.deskX = $dx
+  $st.deskY = $dy
+  $st.seatX = $dx - 62.0
+  $st.seatY = $dy - 4.0
+  $st.seatZ = $st.seatY + 30.0
+  $st.monX = $dx + 12.0
+  $st.monY = $dy - 121.0
+}
+
+function Set-StationPathFromDoor([int]$i) {
+  $st = $script:Stations[$i]
+  if (-not $st) { return }
+  $st.path = @((New-Point 455 360), (New-Point ($st.seatX - 78.0) ($st.seatY - 6.0)), (New-Point $st.seatX $st.seatY))
+}
+
+function Get-NearestTileIndexRaw([double]$x, [double]$y) {
+  $bi = -1
+  $bd = [double]::MaxValue
+  for ($si = 0; $si -lt $script:PlacementSlots.Count; $si++) {
+    $sp = $script:PlacementSlots[$si]
+    $dx = [double]$sp.x - $x
+    $dy = [double]$sp.y - $y
+    $d = $dx * $dx + $dy * $dy
+    if ($d -lt $bd) { $bd = $d; $bi = $si }
+  }
+  return $bi
+}
+
+# Ground contact tiles of every current workstation (desk pivot + chair feet);
+# replaces the old hard-coded 12-slot list and is refreshed after any move.
+function Update-DynamicOccupiedSlots {
+  $set = @{}
+  foreach ($st in $script:Stations) {
+    $di = Get-NearestTileIndexRaw ([double]$st.deskX) ([double]$st.deskY)
+    $siSeat = Get-NearestTileIndexRaw ([double]$st.seatX) ([double]$st.seatY)
+    if ($di -ge 0) { $set[[int]$di] = $true }
+    if ($siSeat -ge 0) { $set[[int]$siSeat] = $true }
+    $st.deskSlot = $di
+    $st.seatSlot = $siSeat
+  }
+  $script:FixedOccupiedSlots = @($set.Keys | Sort-Object)
+}
+
+# Restore saved workstation anchors (if any) before derived paths/hitboxes are built.
+$script:LoadedStationPositions = $false
+foreach ($st in $script:Stations) { $st.defaultDeskX = [double]$st.deskX; $st.defaultDeskY = [double]$st.deskY }
+try {
+  if (Test-Path -LiteralPath $script:StationSaveFile) {
+    $sj = [System.IO.File]::ReadAllText($script:StationSaveFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    for ($li = 0; $li -lt 6; $li++) {
+      $sv = $sj.PSObject.Properties[('s' + $li)]
+      if (-not $sv -or -not $sv.Value) { continue }
+      $dx = [double]$sv.Value.deskX
+      $dy = [double]$sv.Value.deskY
+      if ($dx -ne $dx -or $dy -ne $dy) { continue }
+      if ($dx -lt 284.0 -or $dx -gt 1080.0 -or $dy -lt 360.0 -or $dy -gt 684.0) { continue }
+      Set-StationGeometry $li $dx $dy
+      $script:Stations[$li].path = @((New-Point 455 360), (New-Point ($dx - 62.0 - 78.0) ($dy - 4.0 - 6.0)), (New-Point ($dx - 62.0) ($dy - 4.0)))
+      $script:LoadedStationPositions = $true
+    }
+  }
+} catch { Write-PetLog "workstation positions load failed: $($_.Exception.Message)" }
 
 foreach ($station in $script:Stations) {
   $pts = $station.path
@@ -533,6 +602,7 @@ foreach ($station in $script:Stations) {
   $station.revPath = $rev
 }
 
+Update-DynamicOccupiedSlots
 $script:HitBoxes = @()
 for ($i = 0; $i -lt 6; $i++) {
   $st = $script:Stations[$i]
@@ -879,6 +949,10 @@ function Set-DecorMode([bool]$on) {
   if ($script:ResetPropsMenuItem) {
     if ($script:DecorMode) { $script:ResetPropsMenuItem.Visibility = [System.Windows.Visibility]::Visible }
     else { $script:ResetPropsMenuItem.Visibility = [System.Windows.Visibility]::Collapsed }
+  }
+  if ($script:ResetStationsMenuItem) {
+    if ($script:DecorMode) { $script:ResetStationsMenuItem.Visibility = [System.Windows.Visibility]::Visible }
+    else { $script:ResetStationsMenuItem.Visibility = [System.Windows.Visibility]::Collapsed }
   }
   Update-SlotVisuals
   Write-PetLog "decor mode=$($script:DecorMode)"
@@ -2921,6 +2995,14 @@ function Update-Tooltip {
       if ($script:TipBorder.Visibility -ne [System.Windows.Visibility]::Visible) { $script:TipBorder.Visibility = [System.Windows.Visibility]::Visible }
       return
     }
+    $hd = -1
+    try { $hd = Get-DeskAtPoint $point } catch { }
+    if ($hd -ge 0) {
+      $dtext = "工位 $($hd + 1)：拖动移动 · 松手吸附地砖"
+      if ($script:TipText.Text -ne $dtext) { $script:TipText.Text = $dtext }
+      if ($script:TipBorder.Visibility -ne [System.Windows.Visibility]::Visible) { $script:TipBorder.Visibility = [System.Windows.Visibility]::Visible }
+      return
+    }
   }
   $hover = Get-HoverSeat $point
   if ($hover -lt 0) {
@@ -3310,14 +3392,13 @@ try {
 
   # EXPERIMENTAL v3.4 modular desks: six fixed desk sprites anchored at the
   # pack's recommended pivots, z-index = ground anchor Y (same list as props/whales).
-  $deskDefs = @(
-    @{ file = 'desk_plant.png'; x = 700.0; y = 372.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
-    @{ file = 'desk_clean.png'; x = 825.0; y = 434.0; width = 188.0; height = 184.0; pivotX = 94.0; pivotY = 161.0 }
-    @{ file = 'desk_plant.png'; x = 950.0; y = 497.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
-    @{ file = 'desk_clean.png'; x = 435.0; y = 498.0; width = 188.0; height = 184.0; pivotX = 94.0; pivotY = 161.0 }
-    @{ file = 'desk_plant.png'; x = 560.0; y = 561.0; width = 188.0; height = 181.0; pivotX = 94.0; pivotY = 158.0 }
-    @{ file = 'desk_clean.png'; x = 685.0; y = 623.0; width = 188.0; height = 184.0; pivotX = 94.0; pivotY = 161.0 }
-  )
+  $deskDefs = @()
+  for ($di = 0; $di -lt 6; $di++) {
+    $dst = $script:Stations[$di]
+    if (($di % 2) -eq 0) { $ddesc = @{ file = 'desk_plant.png'; width = 188.0; height = 181.0; pivotY = 158.0 } }
+    else { $ddesc = @{ file = 'desk_clean.png'; width = 188.0; height = 184.0; pivotY = 161.0 } }
+    $deskDefs += @{ file = [string]$ddesc.file; x = [double]$dst.deskX; y = [double]$dst.deskY; width = [double]$ddesc.width; height = [double]$ddesc.height; pivotX = 94.0; pivotY = [double]$ddesc.pivotY }
+  }
   $script:DeskImgs = @()
   foreach ($dd in $deskDefs) {
     $dimg = New-Object System.Windows.Controls.Image
@@ -3728,6 +3809,156 @@ try {
     $script:AmbientDustImgs += $dustImg
   }
 
+# ---------------------------------------------------------------------------
+# v3.5 draggable workstations: anchors snap to floor tile centres; every
+# dependent sprite/hit-box is refreshed through Update-StationLayout.
+# ---------------------------------------------------------------------------
+function Save-StationPositions {
+  try {
+    $dir = Split-Path -Parent $script:StationSaveFile
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $out = [ordered]@{}
+    for ($si = 0; $si -lt 6; $si++) {
+      $st = $script:Stations[$si]
+      $out['s' + $si] = [ordered]@{ deskX = [double]$st.deskX; deskY = [double]$st.deskY }
+    }
+    $json = $out | ConvertTo-Json -Depth 4 -Compress
+    [System.IO.File]::WriteAllText($script:StationSaveFile, $json, [System.Text.Encoding]::UTF8)
+  } catch { Write-PetLog "workstation positions save failed: $($_.Exception.Message)" }
+}
+
+function Update-StationLayout([int]$i, [double]$deskX, [double]$deskY) {
+  if ($i -lt 0 -or $i -ge 6) { return }
+  Set-StationGeometry $i $deskX $deskY
+  $st = $script:Stations[$i]
+  Set-StationPathFromDoor $i
+  $pts = $st.path
+  $total = 0.0
+  for ($j = 1; $j -lt $pts.Count; $j++) {
+    $total += [Math]::Sqrt([Math]::Pow($pts[$j].x - $pts[$j - 1].x, 2) + [Math]::Pow($pts[$j].y - $pts[$j - 1].y, 2))
+  }
+  $rev = @()
+  for ($j = $pts.Count - 1; $j -ge 0; $j--) { $rev += $pts[$j] }
+  $st.total = $total
+  $st.enterMs = ($total / 240.0) * 1000.0
+  $st.exitMs = ($total / 100.0) * 1000.0
+  $st.revPath = $rev
+  $dpy = if (($i % 2) -eq 0) { 158.0 } else { 161.0 }
+  if ($script:DeskImgs -and $script:DeskImgs.Count -gt $i) {
+    $dimg = $script:DeskImgs[$i]
+    Set-ImagePosition $dimg ((($st.deskX - 94.0) - $script:CropX) * $script:S) ((($st.deskY - $dpy) - $script:CropY) * $script:S)
+    [System.Windows.Controls.Panel]::SetZIndex($dimg, [int][Math]::Round([double]$st.deskY))
+  }
+  $hb = @{
+    L = (($st.seatX - 64.0) - $script:CropX) * $script:S
+    T = (($st.seatY - 118.0) - $script:CropY) * $script:S
+    W = 128.0 * $script:S
+    H = 150.0 * $script:S
+  }
+  if ($script:HitBoxes -and $script:HitBoxes.Count -gt $i) { $script:HitBoxes[$i] = $hb }
+  if ($script:ChairImgs -and $script:ChairImgs.Count -gt $i) {
+    $chair = $script:ChairImgs[$i]
+    $chairLeft = (($st.seatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
+    $chairTop = (($st.seatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
+    Set-ImagePosition $chair $chairLeft $chairTop
+    [System.Windows.Controls.Panel]::SetZIndex($chair, ([int][Math]::Round([double]$st.seatZ) - 1))
+  }
+  if ($script:OverlayImgs -and $script:OverlayImgs.Count -gt $i) {
+    $ov = $script:OverlayImgs[$i]
+    $ovLeft = (($st.monX - 40.0) - $script:CropX) * $script:S
+    $ovTop = (($st.monY - 45.0) - $script:CropY) * $script:S
+    Set-ImagePosition $ov $ovLeft $ovTop
+    [System.Windows.Controls.Panel]::SetZIndex($ov, [int][Math]::Round([double]$st.seatZ) + 10)
+  }
+  if ($script:SubFloorOffsets -and $script:SubBaseX -and $script:SubBaseY) {
+    for ($j = 0; $j -lt $script:SubFloorOffsets.Count; $j++) {
+      $idx = $i * $script:SubFloorOffsets.Count + $j
+      if ($idx -lt $script:SubBaseX.Count) {
+        $so = $script:SubFloorOffsets[$j]
+        $script:SubBaseX[$idx] = [double]$st.seatX + [double]$so.x
+        $script:SubBaseY[$idx] = [double]$st.seatY + [double]$so.y
+        if ($script:SubImgs -and $script:SubImgs.Count -gt $idx) {
+          [System.Windows.Controls.Panel]::SetZIndex($script:SubImgs[$idx], [int][Math]::Round([double]$st.seatZ + [double]$so.y))
+        }
+      }
+    }
+  }
+}
+
+function Get-DeskAtPoint([System.Windows.Point]$point) {
+  $nx = $point.X / $script:S + $script:CropX
+  $ny = $point.Y / $script:S + $script:CropY
+  $best = -1
+  $bestY = -1e9
+  for ($i = 0; $i -lt 6; $i++) {
+    $st = $script:Stations[$i]
+    if (-not $st) { continue }
+    # Desks are drawn behind whales/chairs; pick the front-most desk (largest Y).
+    if ($nx -ge ([double]$st.deskX - 88.0) -and $nx -le ([double]$st.deskX + 88.0) -and $ny -ge ([double]$st.deskY - 150.0) -and $ny -le ([double]$st.deskY + 24.0)) {
+      if ([double]$st.deskY -gt $bestY) { $bestY = [double]$st.deskY; $best = $i }
+    }
+  }
+  return $best
+}
+
+function Test-StationAnchor([int]$i, [double]$x, [double]$y) {
+  # Bounds: desk sprite and whale/chair must stay inside the 1344x756 room crop.
+  if ($x -lt 284.0 -or $x -gt 1080.0 -or $y -lt 360.0 -or $y -gt 684.0) { return $false }
+  if (($x - 92.0) -lt 156.0 -or ($x + 92.0) -gt 1188.0) { return $false }
+  $sx = $x - 62.0
+  $sy = $y - 4.0
+  if (($sx - 86.0) -lt 156.0 -or ($sx + 86.0) -gt 1188.0) { return $false }
+  if (($sy - 130.0) -lt 0.0 -or ($sy + 20.0) -gt 756.0) { return $false }
+  # Door clearance: keep the entrance + approach free for all whales.
+  if ([Math]::Sqrt([Math]::Pow($x - 455.0, 2) + [Math]::Pow($y - 360.0, 2)) -lt 165.0) { return $false }
+  if ([Math]::Sqrt([Math]::Pow($sx - 455.0, 2) + [Math]::Pow($sy - 360.0, 2)) -lt 150.0) { return $false }
+  # Other workstations: avoid overlapping rows and keep vertical spacing for Z order.
+  for ($j = 0; $j -lt 6; $j++) {
+    if ($j -eq $i) { continue }
+    $o = $script:Stations[$j]
+    if ([Math]::Abs($x - [double]$o.deskX) -lt 150.0 -and [Math]::Abs($y - [double]$o.deskY) -lt 82.0) { return $false }
+  }
+  $ds = Get-NearestTileIndexRaw $x $y
+  $ss = Get-NearestTileIndexRaw $sx $sy
+  if ($ds -lt 0 -or $ss -lt 0) { return $false }
+  $used = @{}
+  for ($j = 0; $j -lt 6; $j++) {
+    if ($j -eq $i) { continue }
+    $o = $script:Stations[$j]
+    $od = Get-NearestTileIndexRaw ([double]$o.deskX) ([double]$o.deskY)
+    $os = Get-NearestTileIndexRaw ([double]$o.seatX) ([double]$o.seatY)
+    $used[[int]$od] = $true
+    $used[[int]$os] = $true
+  }
+  if ($script:PropImgs -and $script:PropState) {
+    foreach ($propId in $script:PropOrder) {
+      $img = $script:PropImgs[$propId]
+      if (-not $img -or [string]$img.Visibility -ne 'Visible') { continue }
+      $pst = $script:PropState[$propId]
+      if (-not $pst) { continue }
+      foreach ($fs in @(Get-PropFootprintSlots $propId ([int]$pst.slot) ([bool]$pst.flip))) { $used[[int]$fs] = $true }
+    }
+  }
+  if ($used.ContainsKey($ds) -or $used.ContainsKey($ss)) { return $false }
+  return $true
+}
+
+function Find-NearestStationAnchor([int]$i, [double]$wantX, [double]$wantY) {
+  $best = -1
+  $bestD = [double]::MaxValue
+  for ($si = 0; $si -lt $script:PlacementSlots.Count; $si++) {
+    $sp = $script:PlacementSlots[$si]
+    $x = [double]$sp.x
+    $y = [double]$sp.y
+    if (-not (Test-StationAnchor $i $x $y)) { continue }
+    $dx = $x - $wantX
+    $dy = $y - $wantY
+    $d = $dx * $dx + $dy * $dy
+    if ($d -lt $bestD) { $bestD = $d; $best = $si }
+  }
+  return $best
+}
+
   $window.ContextMenu = $null
   $menu = New-Object System.Windows.Controls.ContextMenu
   if ($script:ContextMenuTemplate) { $menu.Template = $script:ContextMenuTemplate }
@@ -3775,6 +4006,25 @@ try {
   $menuResetProps.Add_Click({ Reset-PropPositions })
   $script:ResetPropsMenuItem = $menuResetProps
   [void]$menu.Items.Add($menuResetProps)
+  $menuResetStations = New-Object System.Windows.Controls.MenuItem
+  if ($script:UiFont) { $menuResetStations.FontFamily = $script:UiFont }
+  if ($script:MenuTemplate) { $menuResetStations.Template = $script:MenuTemplate }
+  $menuResetStations.Header = '工位归位'
+  $menuResetStations.Visibility = [System.Windows.Visibility]::Collapsed
+  $menuResetStations.Add_Click({
+    for ($ri = 0; $ri -lt 6; $ri++) {
+      $rst = $script:Stations[$ri]
+      Update-StationLayout $ri ([double]$rst.defaultDeskX) ([double]$rst.defaultDeskY)
+    }
+    Update-DynamicOccupiedSlots
+    Resolve-PropCollisions
+    Update-PropVisuals
+    Update-SlotVisuals
+    Save-StationPositions
+    Write-PetLog 'workstations reset to defaults'
+  })
+  $script:ResetStationsMenuItem = $menuResetStations
+  [void]$menu.Items.Add($menuResetStations)
   $menuBack = New-Object System.Windows.Controls.MenuItem
   if ($script:UiFont) { $menuBack.FontFamily = $script:UiFont }
   if ($script:MenuTemplate) { $menuBack.Template = $script:MenuTemplate }
@@ -3804,8 +4054,12 @@ try {
     $script:DownTop = [double]$script:Window.Top
     $script:PropDragId = ''
     $script:PropDragging = $false
+    $script:DeskDragId = -1
+    $script:DeskDragging = $false
+    $script:DeskDragOffX = 0.0
+    $script:DeskDragOffY = 0.0
     try {
-      # Only 装修模式 captures a pressed prop. In normal mode props must never
+      # Only 装修模式 captures props/workstations. In normal mode they must never
       # swallow the press: dragging over one moves the whole pet window and a
       # plain click falls through to the whale seat behind it.
       if ($script:DecorMode) {
@@ -3817,6 +4071,17 @@ try {
           $ny = ($local.Y / $script:S) + $script:CropY
           $script:PropDragOffX = $nx - [double]$pp.x
           $script:PropDragOffY = $ny - [double]$pp.y
+        } else {
+          # Props have priority; otherwise grab the front-most desk.
+          $hitDesk = Get-DeskAtPoint $local
+          if ($hitDesk -ge 0) {
+            $script:DeskDragId = [int]$hitDesk
+            $ds = $script:Stations[$hitDesk]
+            $nx = ($local.X / $script:S) + $script:CropX
+            $ny = ($local.Y / $script:S) + $script:CropY
+            $script:DeskDragOffX = $nx - [double]$ds.deskX
+            $script:DeskDragOffY = $ny - [double]$ds.deskY
+          }
         }
       }
     } catch { }
@@ -3840,12 +4105,44 @@ try {
         $hoverPos = $e.GetPosition($script:Window)
         $hoverSeat = Get-HoverSeat $hoverPos
         $hoverProp = Get-PropAtPoint $hoverPos
-        $hoverCursor = if ($hoverSeat -ge 0 -or ($script:DecorMode -and $hoverProp)) { [System.Windows.Input.Cursors]::Hand } else { $null }
+        $hoverDesk = -1
+        if ($script:DecorMode -and -not $hoverProp) { $hoverDesk = Get-DeskAtPoint $hoverPos }
+        $hoverCursor = if ($hoverSeat -ge 0 -or ($script:DecorMode -and ($hoverProp -or $hoverDesk -ge 0))) { [System.Windows.Input.Cursors]::Hand } else { $null }
         if ($script:Window.Cursor -ne $hoverCursor) { $script:Window.Cursor = $hoverCursor }
       } catch { }
       return
     }
     $local = $e.GetPosition($script:Window)
+    if ($script:DeskDragId -ge 0 -and -not $script:PropDragId) {
+      if (-not $script:DecorMode) { $e.Handled = $true; return }
+      $dId = [int]$script:DeskDragId
+      $nx = ($local.X / $script:S) + $script:CropX
+      $ny = ($local.Y / $script:S) + $script:CropY
+      $wantDeskX = $nx - [double]$script:DeskDragOffX
+      $wantDeskY = $ny - [double]$script:DeskDragOffY
+      $stNow = $script:Stations[$dId]
+      if (-not $script:DeskDragging) {
+        if (([Math]::Abs($wantDeskX - [double]$stNow.deskX) -gt 2.0) -or ([Math]::Abs($wantDeskY - [double]$stNow.deskY) -gt 2.0)) {
+          $script:DeskDragging = $true
+          $script:Dragging = $true
+        }
+      }
+      if ($script:DeskDragging) {
+        $targetSlot = Find-NearestStationAnchor $dId $wantDeskX $wantDeskY
+        if ($targetSlot -ge 0) {
+          $tsp = $script:PlacementSlots[$targetSlot]
+          if (([Math]::Abs([double]$tsp.x - [double]$stNow.deskX) -gt 0.01) -or ([Math]::Abs([double]$tsp.y - [double]$stNow.deskY) -gt 0.01)) {
+            Update-StationLayout $dId ([double]$tsp.x) ([double]$tsp.y)
+            Update-DynamicOccupiedSlots
+            Update-SlotVisuals
+            # Let active sub-whales / seated followers re-anchor immediately.
+            $script:Dragging = $true
+          }
+        }
+      }
+      $e.Handled = $true
+      return
+    }
     if ($script:PropDragId) {
       # PropDragId is only ever set inside 装修模式 (see MouseLeftButtonDown).
       $dragId = [string]$script:PropDragId
@@ -3896,13 +4193,27 @@ try {
       $wasDragging = $script:Dragging
       $wasPropDragging = $script:PropDragging
       $dragId = [string]$script:PropDragId
+      $deskDragId = [int]$script:DeskDragId
+      $wasDeskDragging = $script:DeskDragging
       $downLocal = $script:DownLocal
       $script:Down = $false
       $script:Dragging = $false
       $script:PropDragging = $false
       $script:PropDragId = ''
+      $script:DeskDragId = -1
+      $script:DeskDragging = $false
       try { $script:Window.ReleaseMouseCapture() } catch { }
-      if ($dragId) {
+      if ($deskDragId -ge 0) {
+        if ($wasDeskDragging) {
+          Update-DynamicOccupiedSlots
+          Save-StationPositions
+          Update-SlotVisuals
+          $dst = $script:Stations[$deskDragId]
+          Write-PetLog "station moved id=$deskDragId desk=$([Math]::Round([double]$dst.deskX,1)),$([Math]::Round([double]$dst.deskY,1))"
+        }
+        $script:SlotTarget = -1
+        Update-SlotVisuals
+      } elseif ($dragId) {
         if ($script:DecorMode) {
           if ($wasPropDragging) {
             Save-PropPositions
