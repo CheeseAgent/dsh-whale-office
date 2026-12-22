@@ -428,12 +428,12 @@ function New-Point([double]$x, [double]$y) { return @{ x = $x; y = $y } }
 # so the whale's ground anchor is 20 native px below the desk anchor and sorts
 # in front of it (WhaleScale 4.4 per 起司). Monitor center = desk pivot + (12,-121).
 $script:Stations = @(
-  @{ seatX = 767.0; seatY = 425.0; monX = 834.0; monY = 284.0; path = @((New-Point 455 360), (New-Point 560 405), (New-Point 690 430), (New-Point 767 425)) }
-  @{ seatX = 892.0; seatY = 487.0; monX = 959.0; monY = 346.0; path = @((New-Point 455 360), (New-Point 560 430), (New-Point 800 495), (New-Point 892 487)) }
-  @{ seatX = 1017.0; seatY = 550.0; monX = 1084.0; monY = 409.0; path = @((New-Point 455 360), (New-Point 640 480), (New-Point 890 550), (New-Point 1017 550)) }
-  @{ seatX = 380.0; seatY = 518.0; monX = 447.0; monY = 377.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 380 518)) }
-  @{ seatX = 505.0; seatY = 581.0; monX = 572.0; monY = 440.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 470 545), (New-Point 505 581)) }
-  @{ seatX = 630.0; seatY = 643.0; monX = 697.0; monY = 502.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 520 600), (New-Point 630 643)) }
+  @{ seatX = 760.0; seatY = 401.0; seatZ = 431.0; monX = 834.0; monY = 284.0; path = @((New-Point 455 360), (New-Point 560 405), (New-Point 690 425), (New-Point 760 401)) }
+  @{ seatX = 885.0; seatY = 463.0; seatZ = 493.0; monX = 959.0; monY = 346.0; path = @((New-Point 455 360), (New-Point 560 430), (New-Point 800 470), (New-Point 885 463)) }
+  @{ seatX = 1010.0; seatY = 526.0; seatZ = 556.0; monX = 1084.0; monY = 409.0; path = @((New-Point 455 360), (New-Point 640 480), (New-Point 890 530), (New-Point 1010 526)) }
+  @{ seatX = 373.0; seatY = 494.0; seatZ = 524.0; monX = 447.0; monY = 377.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 373 494)) }
+  @{ seatX = 498.0; seatY = 557.0; seatZ = 587.0; monX = 572.0; monY = 440.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 470 530), (New-Point 498 557)) }
+  @{ seatX = 623.0; seatY = 619.0; seatZ = 649.0; monX = 697.0; monY = 502.0; path = @((New-Point 455 360), (New-Point 385 445), (New-Point 520 590), (New-Point 623 619)) }
 )
 
 foreach ($station in $script:Stations) {
@@ -2619,7 +2619,7 @@ function Render-Seated([int]$i, [string]$state, [double]$now, $item) {
   $left = (($station.seatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
   $top = (($station.seatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
   Set-ImagePosition $img $left $top
-  [System.Windows.Controls.Panel]::SetZIndex($img, [int]$station.seatY)
+  [System.Windows.Controls.Panel]::SetZIndex($img, [int]$station.seatZ)
   Hide-IdleShadow $i
   $hatImg = $script:HatImgs[$i]
   if ($item) {
@@ -2636,7 +2636,7 @@ function Render-Seated([int]$i, [string]$state, [double]$now, $item) {
       $hatLeft = (($hatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
       $hatTop = (($hatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
       Set-ImagePosition $hatImg $hatLeft $hatTop
-      [System.Windows.Controls.Panel]::SetZIndex($hatImg, [int]$station.seatY)
+      [System.Windows.Controls.Panel]::SetZIndex($hatImg, [int]$station.seatZ)
     } else {
       $hatImg.Visibility = [System.Windows.Visibility]::Collapsed
     }
@@ -3215,7 +3215,7 @@ try {
     $ovLeft = (($station.monX - 40.0) - $script:CropX) * $script:S
     $ovTop = (($station.monY - 45.0) - $script:CropY) * $script:S
     Set-ImagePosition $ov $ovLeft $ovTop
-    [System.Windows.Controls.Panel]::SetZIndex($ov, ([int][Math]::Round($station.seatY) + 1))
+    [System.Windows.Controls.Panel]::SetZIndex($ov, ([int]$station.seatZ + 10))
     [void]$canvas.Children.Add($ov)
     $script:OverlayImgs += $ov
 
@@ -3229,7 +3229,7 @@ try {
     $chairLeft = (($station.seatX - $script:PivotX * $script:WhaleScale) - $script:CropX) * $script:S
     $chairTop = (($station.seatY - $script:PivotY * $script:WhaleScale) - $script:CropY) * $script:S
     Set-ImagePosition $chair $chairLeft $chairTop
-    [System.Windows.Controls.Panel]::SetZIndex($chair, ([int][Math]::Round($station.seatY) - 1))
+    [System.Windows.Controls.Panel]::SetZIndex($chair, ([int]$station.seatZ - 1))
     [void]$canvas.Children.Add($chair)
     $script:ChairImgs += $chair
 
@@ -3290,7 +3290,7 @@ try {
       $script:SubBaseX += $subCX
       $script:SubBaseY += $subCY
       Set-SubImagePosition $subImg $subCX $subCY
-      [System.Windows.Controls.Panel]::SetZIndex($subImg, [int][Math]::Round($station.seatY + [double]$subOff.y))
+      [System.Windows.Controls.Panel]::SetZIndex($subImg, [int][Math]::Round($station.seatZ + [double]$subOff.y))
       [void]$canvas.Children.Add($subImg)
       $script:SubImgs += $subImg
       $subShadow = New-Object System.Windows.Shapes.Ellipse
