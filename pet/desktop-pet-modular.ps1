@@ -881,7 +881,9 @@ function Initialize-Props {
     $slot = [int]$def.defaultSlot
     if ($slot -lt 0 -or $slot -ge $script:PlacementSlots.Count) { $slot = 0 }
     $flip = $false
-    if ($savedProps) {
+    # EXPERIMENTAL: old v3.1 props.json slot indices are incompatible with the
+    # v3.4 config anchors; ignore saved positions and use pack defaults + no flip.
+    if ($false -and $savedProps) {
       try {
         $sv = $savedProps.PSObject.Properties[$propId]
         if ($sv -and $sv.Value) {
