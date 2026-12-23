@@ -398,7 +398,7 @@ $script:PropDefs = [ordered]@{
   }
   mooncakes_table = @{
     id = 'mooncakes_table'; kind = 'holiday'; theme = 'mid_autumn'; label = '月饼茶几'; file = 'props_v32\prop_mooncakes_table.png'
-    width = 139.0; height = 102.0; pivotX = 69.5; pivotY = 89.0; scale = 1.0; defaultSlot = 60; footprint = @(@{ dx = 55.5; dy = -27.75 })
+    width = 139.0; height = 102.0; pivotX = 69.5; pivotY = 89.0; scale = 1.0; defaultSlot = 61; footprint = @(@{ dx = -55.5; dy = -27.75 })
   }
   rose_bouquet = @{
     id = 'rose_bouquet'; kind = 'holiday'; theme = 'valentine'; label = '玫瑰花瓶'; file = 'props_v32\prop_rose_bouquet.png'
