@@ -522,6 +522,35 @@ $script:Stations = @(
 )
 $script:StationSaveFile = Join-Path $env:LOCALAPPDATA 'dsh-whale-pet\workstations_v1.json'
 
+# Visible-floor diamond (native pixels), used to keep every sub-whale's ground
+# contact inside the room when a workstation is moved toward an edge/corner.
+$script:FloorPoly = @(@{ x = 168.0; y = 485.0 }, @{ x = 670.0; y = 246.0 }, @{ x = 1176.0; y = 487.0 }, @{ x = 668.0; y = 752.0 })
+function Get-FloorInsideMargin([double]$px, [double]$py) {
+  $minD = [double]::MaxValue
+  for ($fi = 0; $fi -lt 4; $fi++) {
+    $fa = $script:FloorPoly[$fi]
+    $fb = $script:FloorPoly[($fi + 1) % 4]
+    $cross = ($fb.x - $fa.x) * ($py - $fa.y) - ($fb.y - $fa.y) * ($px - $fa.x)
+    $len = [Math]::Sqrt(($fb.x - $fa.x) * ($fb.x - $fa.x) + ($fb.y - $fa.y) * ($fb.y - $fa.y))
+    $d = $cross / $len
+    if ($d -lt $minD) { $minD = $d }
+  }
+  return $minD
+}
+
+# All four sub-whales (SubFloorOffsets relative to the chair/seat anchor) must
+# land comfortably inside the visible floor, otherwise they fall through the
+# room edge when the main whale is seated there.
+function Test-StationSubsInside([double]$deskX, [double]$deskY, [double]$margin = 15.0) {
+  $seatX0 = $deskX - 62.0
+  $seatY0 = $deskY - 4.0
+  if ((Get-FloorInsideMargin $seatX0 $seatY0) -lt $margin) { return $false }
+  foreach ($so in $script:SubFloorOffsets) {
+    if ((Get-FloorInsideMargin ($seatX0 + [double]$so.x) ($seatY0 + [double]$so.y)) -lt $margin) { return $false }
+  }
+  return $true
+}
+
 function Set-StationGeometry([int]$i, [double]$dx, [double]$dy) {
   $st = $script:Stations[$i]
   if (-not $st) { return }
@@ -612,11 +641,22 @@ try {
       $dx = [double]$sv.Value.deskX
       $dy = [double]$sv.Value.deskY
       if ($dx -ne $dx -or $dy -ne $dy) { continue }
-      if ($dx -lt 284.0 -or $dx -gt 1080.0 -or $dy -lt 360.0 -or $dy -gt 684.0) { continue }
+      if ($dx -lt 284.0 -or $dx -gt 1080.0 -or $dy -lt 360.0 -or $dy -gt 684.0) { Write-PetLog "workstation save s$li rejected: out of bounds ($dx,$dy)"; $script:StationSaveDirty = $true; continue }
+      if (-not (Test-StationSubsInside $dx $dy 15.0)) { Write-PetLog "workstation save s$li rejected: sub-whales would fall off floor ($dx,$dy)"; $script:StationSaveDirty = $true; continue }
       Set-StationGeometry $li $dx $dy
       $script:Stations[$li].path = @((New-Point 455 360), (New-Point ($dx - 62.0 - 78.0) ($dy - 4.0 - 6.0)), (New-Point ($dx - 62.0) ($dy - 4.0)))
       $script:LoadedStationPositions = $true
     }
+  }
+  if ($script:StationSaveDirty) {
+    # Rewrite the sanitized layout so rejected edge positions don't come back.
+    $cleanOut = [ordered]@{}
+    for ($ci2 = 0; $ci2 -lt 6; $ci2++) {
+      $cst = $script:Stations[$ci2]
+      $cleanOut['s' + $ci2] = [ordered]@{ deskX = [double]$cst.deskX; deskY = [double]$cst.deskY }
+    }
+    [System.IO.File]::WriteAllText($script:StationSaveFile, ($cleanOut | ConvertTo-Json -Depth 4 -Compress), [System.Text.Encoding]::UTF8)
+    Write-PetLog 'workstation positions sanitized to defaults where edge anchors were invalid'
   }
 } catch { Write-PetLog "workstation positions load failed: $($_.Exception.Message)" }
 
@@ -3981,6 +4021,8 @@ function Test-StationAnchor([int]$i, [double]$x, [double]$y) {
   $sy = $y - 4.0
   if (($sx - 86.0) -lt 156.0 -or ($sx + 86.0) -gt 1188.0) { return $false }
   if (($sy - 130.0) -lt 0.0 -or ($sy + 20.0) -gt 756.0) { return $false }
+  # Keep all four sub-whale ground anchors comfortably inside the visible floor.
+  if (-not (Test-StationSubsInside $x $y 15.0)) { return $false }
   # Door clearance: keep the entrance + approach free for all whales.
   if ([Math]::Sqrt([Math]::Pow($x - 455.0, 2) + [Math]::Pow($y - 360.0, 2)) -lt 165.0) { return $false }
   if ([Math]::Sqrt([Math]::Pow($sx - 455.0, 2) + [Math]::Pow($sy - 360.0, 2)) -lt 150.0) { return $false }
