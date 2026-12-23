@@ -553,17 +553,49 @@ function Get-NearestTileIndexRaw([double]$x, [double]$y) {
   return $bi
 }
 
-# Ground contact tiles of every current workstation (desk pivot + chair feet);
-# replaces the old hard-coded 12-slot list and is refreshed after any move.
+# A workstation occupies a 3x3 block of iso tiles centred on the tile nearest
+# its desk anchor (dx = 55.5*(i-j), dy = 27.75*(i+j), i,j in -1..1). Tiles
+# outside the 78-tile floor polygon are clipped; anchors with fewer than
+# $minCount existing tiles are rejected. Returns matching PlacementSlots indices.
+function Get-StationFootprintSlots([int]$i, [double]$deskX, [double]$deskY, [int]$minCount = 1) {
+  $ci = Get-NearestTileIndexRaw $deskX $deskY
+  if ($ci -lt 0) { return @() }
+  $base = $script:PlacementSlots[$ci]
+  $list = New-Object System.Collections.ArrayList
+  for ($ii = -1; $ii -le 1; $ii++) {
+    for ($jj = -1; $jj -le 1; $jj++) {
+      $tx = [double]$base.x + 55.5 * ($ii - $jj)
+      $ty = [double]$base.y + 27.75 * ($ii + $jj)
+      for ($k = 0; $k -lt $script:PlacementSlots.Count; $k++) {
+        $sp = $script:PlacementSlots[$k]
+        if ([Math]::Abs([double]$sp.x - $tx) -le 1.0 -and [Math]::Abs([double]$sp.y - $ty) -le 1.0) {
+          if (-not $list.Contains($k)) { [void]$list.Add($k) }
+          break
+        }
+      }
+    }
+  }
+  if ($list.Count -lt $minCount) { return @() }
+  return @($list.ToArray())
+}
+
+# Occupied tiles of every current workstation (its 3x3 block) plus the chair
+# foot tile; replaces the old hard-coded 12-slot list, refreshed after moves.
 function Update-DynamicOccupiedSlots {
   $set = @{}
-  foreach ($st in $script:Stations) {
-    $di = Get-NearestTileIndexRaw ([double]$st.deskX) ([double]$st.deskY)
-    $siSeat = Get-NearestTileIndexRaw ([double]$st.seatX) ([double]$st.seatY)
-    if ($di -ge 0) { $set[[int]$di] = $true }
-    if ($siSeat -ge 0) { $set[[int]$siSeat] = $true }
-    $st.deskSlot = $di
-    $st.seatSlot = $siSeat
+  for ($wi = 0; $wi -lt $script:Stations.Count; $wi++) {
+    $st = $script:Stations[$wi]
+    $tiles = @(Get-StationFootprintSlots $wi ([double]$st.deskX) ([double]$st.deskY) 1)
+    if ($tiles.Count -eq 0) {
+      $di = Get-NearestTileIndexRaw ([double]$st.deskX) ([double]$st.deskY)
+      $siSeat = Get-NearestTileIndexRaw ([double]$st.seatX) ([double]$st.seatY)
+      if ($di -ge 0) { $tiles += $di }
+      if ($siSeat -ge 0) { $tiles += $siSeat }
+    }
+    $st.footprintSlots = $tiles
+    $st.deskSlot = $tiles[0]
+    $st.seatSlot = Get-NearestTileIndexRaw ([double]$st.seatX) ([double]$st.seatY)
+    foreach ($t in $tiles) { $set[[int]$t] = $true }
   }
   $script:FixedOccupiedSlots = @($set.Keys | Sort-Object)
 }
@@ -916,18 +948,33 @@ function Update-SlotVisuals {
   foreach ($fo in $script:FixedOccupiedSlots) { $occupied[[int]$fo] = $true }
   $targetFoot = @()
   if ([int]$script:SlotTarget -ge 0 -and $script:PropDragId) { $tst = $script:PropState[$script:PropDragId]; $tflip = $false; if ($tst) { $tflip = [bool]$tst.flip }; $targetFoot = @(Get-PropFootprintSlots ([string]$script:PropDragId) ([int]$script:SlotTarget) $tflip) }
+  $stationValid = @()
+  if ($script:StationValidSlots) { $stationValid = @($script:StationValidSlots) }
+  $stationTarget = @()
+  if ($script:StationTargetSlots) { $stationTarget = @($script:StationTargetSlots) }
   for ($si = 0; $si -lt $script:SlotShapes.Count; $si++) {
     $poly = $script:SlotShapes[$si]
     $poly.Visibility = [System.Windows.Visibility]::Visible
-    if (($si -eq [int]$script:SlotTarget) -or ($targetFoot -contains $si)) {
-      $poly.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(130, 255, 205, 84))
-      $poly.Stroke = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(250, 255, 244, 200))
-      $poly.StrokeThickness = 1.7
+    $isGold = (($si -eq [int]$script:SlotTarget) -or ($targetFoot -contains $si) -or ($stationTarget -contains $si))
+    if ($isGold) {
+      # Draw target cells above props/workstations so every occupied cell of a
+      # multi-tile footprint is visible even when covered by the sprite itself.
+      [System.Windows.Controls.Panel]::SetZIndex($poly, 1850)
+      $poly.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(118, 255, 205, 84))
+      $poly.Stroke = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(255, 255, 244, 200))
+      $poly.StrokeThickness = 1.9
+    } elseif ($stationValid -contains $si) {
+      [System.Windows.Controls.Panel]::SetZIndex($poly, 4)
+      $poly.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(120, 64, 220, 130))
+      $poly.Stroke = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(245, 170, 255, 200))
+      $poly.StrokeThickness = 1.6
     } elseif ($occupied.ContainsKey($si)) {
+      [System.Windows.Controls.Panel]::SetZIndex($poly, 3)
       $poly.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(22, 120, 150, 160))
       $poly.Stroke = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(95, 140, 170, 180))
       $poly.StrokeThickness = 1.0
     } else {
+      [System.Windows.Controls.Panel]::SetZIndex($poly, 3)
       $poly.Fill = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(64, 58, 204, 190))
       $poly.Stroke = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.Color]::FromArgb(225, 150, 240, 230))
       $poly.StrokeThickness = 1.0
@@ -941,6 +988,10 @@ function Set-DecorMode([bool]$on) {
     $script:PropDragId = ''
     $script:PropDragging = $false
     $script:SlotTarget = -1
+    $script:DeskDragId = -1
+    $script:DeskDragging = $false
+    $script:StationValidSlots = @()
+    $script:StationTargetSlots = @()
   }
   if ($script:DecorMenuItem) {
     if ($script:DecorMode) { $script:DecorMenuItem.Header = '完成装修' }
@@ -1350,6 +1401,9 @@ function Remove-TrayIcon {
 function Hide-PetToTray {
   try {
     if ($script:Window) { $script:Window.Hide() }
+    # No visible pixels while tucked in the tray: pause the 25 fps UI timer so
+    # the hidden pet costs ~0% CPU; Show-PetFromTray restarts it.
+    try { if ($script:Timer) { $script:Timer.Stop() } } catch { }
     Write-PetLog 'pet hidden to tray'
     if ($script:TrayIcon -and -not $script:TrayTipShown) {
       $script:TrayTipShown = $true
@@ -1367,6 +1421,7 @@ function Show-PetFromTray {
       $script:Window.WindowState = [System.Windows.WindowState]::Normal
       $script:Window.Topmost = $true
       try { [void]$script:Window.Activate() } catch { }
+      try { if ($script:Timer -and -not $script:Timer.IsEnabled) { $script:Timer.Start() } } catch { }
       Write-PetLog 'pet shown from tray'
     }
   } catch { Write-PetLog "show from tray failed: $($_.Exception.Message)" }
@@ -1543,8 +1598,24 @@ function Get-RouteForwardSegment($points, [double]$total, [double]$fromDist, [do
   return ,$clean
 }
 
+$script:PetTooltipCache = @{}
 function Set-PetTooltip($img, [string]$text) {
-  if (-not $text) { $img.ToolTip = $null; return }
+  if (-not $img) { return }
+  $key = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($img).ToString()
+  if (-not $text) {
+    if ($script:PetTooltipCache.ContainsKey($key)) {
+      $script:PetTooltipCache[$key].Content = ''
+    }
+    if ($img.ToolTip) { $img.ToolTip = $null }
+    return
+  }
+  $tipObj = $script:PetTooltipCache[$key]
+  if ($tipObj) {
+    # Reuse the existing ToolTip: only update its text when it actually changes.
+    if ([string]$tipObj.Content -ne $text) { $tipObj.Content = $text }
+    if ($img.ToolTip -ne $tipObj) { $img.ToolTip = $tipObj }
+    return
+  }
   $tipObj = New-Object System.Windows.Controls.ToolTip
   $tipObj.Content = $text
   if ($script:UiFont) { $tipObj.FontFamily = $script:UiFont }
@@ -1558,6 +1629,7 @@ function Set-PetTooltip($img, [string]$text) {
     [System.Windows.Media.TextOptions]::SetTextFormattingMode($tipObj, [System.Windows.Media.TextFormattingMode]::Display)
     [System.Windows.Media.TextOptions]::SetTextRenderingMode($tipObj, [System.Windows.Media.TextRenderingMode]::Aliased)
   } catch { }
+  $script:PetTooltipCache[$key] = $tipObj
   $img.ToolTip = $tipObj
 }
 
@@ -3918,17 +3990,17 @@ function Test-StationAnchor([int]$i, [double]$x, [double]$y) {
     $o = $script:Stations[$j]
     if ([Math]::Abs($x - [double]$o.deskX) -lt 150.0 -and [Math]::Abs($y - [double]$o.deskY) -lt 82.0) { return $false }
   }
-  $ds = Get-NearestTileIndexRaw $x $y
-  $ss = Get-NearestTileIndexRaw $sx $sy
-  if ($ds -lt 0 -or $ss -lt 0) { return $false }
+  $candFoot = @(Get-StationFootprintSlots $i $x $y 6)
+  if ($candFoot.Count -eq 0) { return $false }
   $used = @{}
   for ($j = 0; $j -lt 6; $j++) {
     if ($j -eq $i) { continue }
     $o = $script:Stations[$j]
-    $od = Get-NearestTileIndexRaw ([double]$o.deskX) ([double]$o.deskY)
-    $os = Get-NearestTileIndexRaw ([double]$o.seatX) ([double]$o.seatY)
-    $used[[int]$od] = $true
-    $used[[int]$os] = $true
+    $oft = @(Get-StationFootprintSlots $j ([double]$o.deskX) ([double]$o.deskY) 1)
+    if ($oft.Count -eq 0) {
+      $oft = @((Get-NearestTileIndexRaw ([double]$o.deskX) ([double]$o.deskY)), (Get-NearestTileIndexRaw ([double]$o.seatX) ([double]$o.seatY)))
+    }
+    foreach ($fs in $oft) { $used[[int]$fs] = $true }
   }
   if ($script:PropImgs -and $script:PropState) {
     foreach ($propId in $script:PropOrder) {
@@ -3939,7 +4011,7 @@ function Test-StationAnchor([int]$i, [double]$x, [double]$y) {
       foreach ($fs in @(Get-PropFootprintSlots $propId ([int]$pst.slot) ([bool]$pst.flip))) { $used[[int]$fs] = $true }
     }
   }
-  if ($used.ContainsKey($ds) -or $used.ContainsKey($ss)) { return $false }
+  foreach ($fs in $candFoot) { if ($used.ContainsKey([int]$fs)) { return $false } }
   return $true
 }
 
@@ -4058,6 +4130,8 @@ function Find-NearestStationAnchor([int]$i, [double]$wantX, [double]$wantY) {
     $script:DeskDragging = $false
     $script:DeskDragOffX = 0.0
     $script:DeskDragOffY = 0.0
+    $script:StationValidSlots = @()
+    $script:StationTargetSlots = @()
     try {
       # Only 装修模式 captures props/workstations. In normal mode they must never
       # swallow the press: dragging over one moves the whole pet window and a
@@ -4128,16 +4202,26 @@ function Find-NearestStationAnchor([int]$i, [double]$wantX, [double]$wantY) {
         }
       }
       if ($script:DeskDragging) {
+        if (-not $script:StationValidSlots -or $script:StationValidSlots.Count -eq 0) {
+          # All floor tiles bold-green = valid anchors for this workstation's 3x3 block.
+          $validList = New-Object System.Collections.ArrayList
+          for ($vsi = 0; $vsi -lt $script:PlacementSlots.Count; $vsi++) {
+            $vsp = $script:PlacementSlots[$vsi]
+            if (Test-StationAnchor $dId ([double]$vsp.x) ([double]$vsp.y)) { [void]$validList.Add($vsi) }
+          }
+          $script:StationValidSlots = @($validList.ToArray())
+        }
         $targetSlot = Find-NearestStationAnchor $dId $wantDeskX $wantDeskY
         if ($targetSlot -ge 0) {
           $tsp = $script:PlacementSlots[$targetSlot]
+          $script:StationTargetSlots = @(Get-StationFootprintSlots $dId ([double]$tsp.x) ([double]$tsp.y) 1)
           if (([Math]::Abs([double]$tsp.x - [double]$stNow.deskX) -gt 0.01) -or ([Math]::Abs([double]$tsp.y - [double]$stNow.deskY) -gt 0.01)) {
             Update-StationLayout $dId ([double]$tsp.x) ([double]$tsp.y)
             Update-DynamicOccupiedSlots
-            Update-SlotVisuals
             # Let active sub-whales / seated followers re-anchor immediately.
             $script:Dragging = $true
           }
+          Update-SlotVisuals
         }
       }
       $e.Handled = $true
@@ -4207,11 +4291,12 @@ function Find-NearestStationAnchor([int]$i, [double]$wantX, [double]$wantY) {
         if ($wasDeskDragging) {
           Update-DynamicOccupiedSlots
           Save-StationPositions
-          Update-SlotVisuals
           $dst = $script:Stations[$deskDragId]
           Write-PetLog "station moved id=$deskDragId desk=$([Math]::Round([double]$dst.deskX,1)),$([Math]::Round([double]$dst.deskY,1))"
         }
         $script:SlotTarget = -1
+        $script:StationValidSlots = @()
+        $script:StationTargetSlots = @()
         Update-SlotVisuals
       } elseif ($dragId) {
         if ($script:DecorMode) {

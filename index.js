@@ -122,16 +122,18 @@ export function apply(ctx) {
         ...latest,
       })
       try {
-        const temp = `${stateFile}.tmp`
-        fs.writeFileSync(temp, payload, 'utf8')
-        fs.renameSync(temp, stateFile)
+        if (process.platform === 'win32') {
+          // The pet PowerShell process reads this file with FileShare.ReadWrite
+          // (no Delete sharing), so rename-over-existing fails with EPERM on
+          // Windows and spammed the host log every state update. Write in place.
+          fs.writeFileSync(stateFile, payload, 'utf8')
+        } else {
+          const temp = `${stateFile}.tmp`
+          fs.writeFileSync(temp, payload, 'utf8')
+          fs.renameSync(temp, stateFile)
+        }
       } catch (error) {
         log(`writeStateFile failed: ${error && error.message}`)
-        try {
-          fs.writeFileSync(stateFile, payload, 'utf8')
-        } catch (fallbackError) {
-          log(`writeStateFile fallback failed: ${fallbackError && fallbackError.message}`)
-        }
       }
     }
 
