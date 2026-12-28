@@ -5,3 +5,5 @@ node_modules/
 Thumbs.db
 __pycache__/
 *.pyc
+go/*.exe
+pet/zz-pet2.exe.*

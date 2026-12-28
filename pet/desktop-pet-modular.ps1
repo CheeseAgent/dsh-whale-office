@@ -1064,6 +1064,10 @@ function Update-PropVisual([string]$propId) {
   if ($shadow) {
     $sw = [Math]::Max(8.0, [Math]::Round([double]$def.width * $sc * $script:S * 0.72, 1))
     $shH = [Math]::Max(4.0, [Math]::Round($sw * 0.32, 1))
+    # WPF Ellipse defaults to 0x0: without these two lines the contact shadow
+    # was positioned correctly but never visible.
+    $shadow.Width = $sw
+    $shadow.Height = $shH
     $sLeft = [Math]::Round((([double]$pos.x - [double]$script:CropX) * $script:S) - $sw / 2.0)
     $sTop = [Math]::Round((([double]$pos.y - 2.0 - [double]$script:CropY) * $script:S) - $shH / 2.0)
     [System.Windows.Controls.Canvas]::SetLeft($shadow, $sLeft)
@@ -1827,11 +1831,23 @@ function Get-IdleRoutePoints([string]$fromKey, [string]$toKey) {
   if (-not $fromMap) { return $null }
   $pts = $fromMap[$toKey]
   if (-not $pts -or @($pts).Count -lt 1) { return $null }
-  return ,$pts
+  # Workstation nodes s0..s5 follow the draggable desks: the network table is
+  # static, so rewrite its endpoints to the live seat anchors on every read.
+  $out = @()
+  foreach ($p in @($pts)) { $out += @{ x = [double]$p.x; y = [double]$p.y } }
+  $a = Get-IdleNodePoint $fromKey
+  if ($a) { $out[0] = @{ x = [double]$a.x; y = [double]$a.y } }
+  $b = Get-IdleNodePoint $toKey
+  if ($b) { $out[$out.Count - 1] = @{ x = [double]$b.x; y = [double]$b.y } }
+  return ,$out
 }
 
 function Get-IdleNodePoint([string]$key) {
   if ($script:IdleNetwork -and $script:IdleNetwork.nodes.ContainsKey($key)) {
+    if ($key -match '^s([0-5])$') {
+      $stNode = $script:Stations[[int]$Matches[1]]
+      if ($stNode) { return @{ x = [double]$stNode.seatX; y = [double]$stNode.seatY } }
+    }
     $node = $script:IdleNetwork.nodes[$key]
     return @{ x = [double]$node.x; y = [double]$node.y }
   }
@@ -1848,7 +1864,8 @@ function Get-IdleNearestNodeKey([double]$x, [double]$y) {
   $bestKey = ''
   $bestD = [double]::MaxValue
   foreach ($nk in @($script:IdleNetwork.nodes.Keys)) {
-    $np = $script:IdleNetwork.nodes[[string]$nk]
+    $np = Get-IdleNodePoint ([string]$nk)
+    if (-not $np) { continue }
     $dx = [double]$np.x - $x
     $dy = [double]$np.y - $y
     $d = $dx * $dx + $dy * $dy
@@ -3913,6 +3930,25 @@ function Save-StationPositions {
 
 function Update-StationLayout([int]$i, [double]$deskX, [double]$deskY) {
   if ($i -lt 0 -or $i -ge 6) { return }
+  $prevSt = $script:Stations[$i]
+  $prevSeatX = [double]$prevSt.seatX
+  $prevSeatY = [double]$prevSt.seatY
+  # Remember how far an in-flight enter/exit walk had progressed along the OLD
+  # path so it keeps the same fraction of the NEW path after a desk move.
+  $prevWalkProgress = -1.0
+  $prevSeatBefore = if ($script:Seats) { $script:Seats[$i] } else { $null }
+  if ($prevSeatBefore -and $script:PhaseStarts) {
+    $pph = [string]$prevSeatBefore.phase
+    if ($pph -eq 'in' -or $pph -eq 'out') {
+      $pkey = "$i|$($prevSeatBefore.id)|$pph"
+      if ($script:PhaseStarts.ContainsKey($pkey)) {
+        $oldWalkDur = if ($pph -eq 'in') { [double]$prevSt.enterMs } else { [double]$prevSt.exitMs }
+        if ($oldWalkDur -gt 0.0) {
+          $prevWalkProgress = [Math]::Max(0.0, [Math]::Min(1.0, ((Get-PetNowMs) - [double]$script:PhaseStarts[$pkey]) / $oldWalkDur))
+        }
+      }
+    }
+  }
   Set-StationGeometry $i $deskX $deskY
   $st = $script:Stations[$i]
   Set-StationPathFromDoor $i
@@ -3963,6 +3999,72 @@ function Update-StationLayout([int]$i, [double]$deskX, [double]$deskY) {
         $script:SubBaseY[$idx] = [double]$st.seatY + [double]$so.y
         if ($script:SubImgs -and $script:SubImgs.Count -gt $idx) {
           [System.Windows.Controls.Panel]::SetZIndex($script:SubImgs[$idx], [int][Math]::Round([double]$st.seatZ + [double]$so.y))
+        }
+      }
+    }
+  }
+  # Dragging a workstation must move the seated whale, its hat and its
+  # state bubbles in the same frame as the desk; otherwise they trail one
+  # 40ms tick behind and look detached while dragging.
+  $seatNow = $script:Seats[$i]
+  if ($seatNow -and ([string]$seatNow.phase -eq 'at' -or [string]$seatNow.phase -eq 'linger')) {
+    $shiftX = ([double]$st.seatX - $prevSeatX) * $script:S
+    $shiftY = ([double]$st.seatY - $prevSeatY) * $script:S
+    if ([Math]::Abs($shiftX) -gt 0.0001 -or [Math]::Abs($shiftY) -gt 0.0001) {
+      $zSeat = [int][Math]::Round([double]$st.seatZ)
+      foreach ($pair in @(@($script:WhaleImgs, $i, $zSeat), @($script:HatImgs, $i, $zSeat))) {
+        $arr = $pair[0]
+        if ($arr -and $arr.Count -gt [int]$pair[1]) {
+          $im = $arr[[int]$pair[1]]
+          if ($im -and $im.Visibility -eq [System.Windows.Visibility]::Visible) {
+            $cl = [System.Windows.Controls.Canvas]::GetLeft($im)
+            $ct = [System.Windows.Controls.Canvas]::GetTop($im)
+            if (-not [double]::IsNaN($cl) -and -not [double]::IsNaN($ct)) {
+              [System.Windows.Controls.Canvas]::SetLeft($im, $cl + $shiftX)
+              [System.Windows.Controls.Canvas]::SetTop($im, $ct + $shiftY)
+              [System.Windows.Controls.Panel]::SetZIndex($im, $zSeat)
+            }
+          }
+        }
+      }
+      foreach ($arr in @($script:BubbleImgs, $script:DotImgs)) {
+        if ($arr -and $arr.Count -gt $i) {
+          $im = $arr[$i]
+          if ($im -and $im.Visibility -eq [System.Windows.Visibility]::Visible) {
+            $cl = [System.Windows.Controls.Canvas]::GetLeft($im)
+            $ct = [System.Windows.Controls.Canvas]::GetTop($im)
+            if (-not [double]::IsNaN($cl) -and -not [double]::IsNaN($ct)) {
+              [System.Windows.Controls.Canvas]::SetLeft($im, $cl + $shiftX)
+              [System.Windows.Controls.Canvas]::SetTop($im, $ct + $shiftY)
+            }
+          }
+        }
+      }
+    }
+  }
+  # Retarget journeys that were heading to/from this desk so a freshly moved
+  # workstation never leaves a whale walking to its old anchor.
+  if ($script:Seats) {
+    $seatSync = $script:Seats[$i]
+    $nowSync = Get-PetNowMs
+    if ($seatSync) {
+      $phSync = [string]$seatSync.phase
+      if (($phSync -eq 'in' -or $phSync -eq 'out') -and $prevWalkProgress -ge 0.0) {
+        $syncKey = "$i|$($seatSync.id)|$phSync"
+        $newWalkDur = if ($phSync -eq 'in') { [double]$st.enterMs } else { [double]$st.exitMs }
+        if ($script:PhaseStarts) { $script:PhaseStarts[$syncKey] = $nowSync - $prevWalkProgress * $newWalkDur }
+      } elseif ($phSync -eq 'return' -and $script:IdleTrips -and $script:IdleTrips.ContainsKey($i)) {
+        $retTrip = $script:IdleTrips[$i]
+        if ($retTrip -and [string]$retTrip.mode -eq 'return') {
+          $curRet = Get-IdleTripCurrentPos $i $nowSync
+          $goalRet = Get-IdleNodePoint "s$i"
+          if ($curRet -and $goalRet) {
+            $retPts = @(@{ x = [double]$curRet.x; y = [double]$curRet.y }, @{ x = [double]$goalRet.x; y = [double]$goalRet.y })
+            $retTrip.points = $retPts
+            $retTrip.total = Get-PathTotal $retPts
+            $retTrip.startedAt = $nowSync
+            $retTrip.duration = [Math]::Max(150.0, ([double]$retTrip.total / [double]$script:IdleReturnSpeed) * 1000.0)
+          }
         }
       }
     }

@@ -27,10 +27,20 @@ import { fileURLToPath } from 'node:url'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PET_DIR = path.join(HERE, 'pet')
 const PET_SCRIPT = path.join(PET_DIR, 'desktop-pet-modular.ps1')
+// Native Go runtime (Go + Win32 UpdateLayeredWindow, built by tools/build-pet.ps1
+// or the release workflow). Preferred whenever present; the PowerShell/WPF
+// script stays as a fallback for source checkouts without a built binary.
+const PET_BIN = path.join(PET_DIR, 'dsh-whale-pet.exe')
 const PORTS = Array.from({ length: 14 }, (_, index) => 39527 + index)
 const KNOWN_STATES = new Set(['approval', 'question', 'waiting', 'running', 'done', 'failed', 'idle'])
 const KNOWN_SUB_STATES = new Set(['typing', 'waiting_approval'])
 const LOG_FILE = path.join(os.tmpdir(), 'dsh-whale-pet-host.log')
+// The pet process is spawned with a low-integrity token under DSH, so it cannot
+// write to %LOCALAPPDATA%\dsh-whale-pet itself (all direct saves silently
+// failed). This host process owns the data directory and performs the writes
+// requested by the pet over the local bridge.
+const DATA_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'dsh-whale-pet')
+const PERSIST_FILES = new Set(['position.json', 'workstations_v1.json', 'furniture_v2.json', 'theme.txt', 'dock.json'])
 const MAX_BODY = 256 * 1024
 
 function log(message) {
@@ -212,6 +222,55 @@ export function apply(ctx) {
         request.on('close', () => clients.delete(response))
         return
       }
+      if (url.pathname === '/persist' && method === 'POST') {
+        const name = url.searchParams.get('name') || ''
+        if (!PERSIST_FILES.has(name)) {
+          sendJson(response, 400, { ok: false, error: 'unsupported data file' })
+          return
+        }
+        try {
+          const body = await readBody(request)
+          fs.mkdirSync(DATA_DIR, { recursive: true })
+          const target = path.join(DATA_DIR, name)
+          const tmp = path.join(DATA_DIR, `.tmp-${process.pid}-${Date.now()}`)
+          fs.writeFileSync(tmp, body, 'utf8')
+          try {
+            fs.renameSync(tmp, target)
+          } catch {
+            try { fs.unlinkSync(tmp) } catch { /* ignore */ }
+            fs.writeFileSync(target, body, 'utf8')
+          }
+          sendJson(response, 200, { ok: true })
+        } catch (error) {
+          log(`persist ${name} failed: ${error && error.message}`)
+          sendJson(response, 500, { ok: false, error: String(error && error.message || error) })
+        }
+        return
+      }
+      if (url.pathname === '/forget' && method === 'POST') {
+        const name = url.searchParams.get('name') || ''
+        if (!PERSIST_FILES.has(name)) {
+          sendJson(response, 400, { ok: false, error: 'unsupported data file' })
+          return
+        }
+        try {
+          fs.rmSync(path.join(DATA_DIR, name), { force: true })
+          sendJson(response, 200, { ok: true })
+        } catch (error) {
+          sendJson(response, 500, { ok: false, error: String(error && error.message || error) })
+        }
+        return
+      }
+      if (url.pathname === '/petlog' && method === 'POST') {
+        try {
+          const text = await readBody(request)
+          fs.appendFileSync(LOG_FILE, text)
+          sendJson(response, 200, { ok: true })
+        } catch {
+          sendJson(response, 500, { ok: false })
+        }
+        return
+      }
       sendJson(response, 404, { ok: false, error: 'not found' })
     }
 
@@ -235,13 +294,7 @@ export function apply(ctx) {
 
     const spawnPet = () => {
       if (!active || pet !== null) return
-      if (!fs.existsSync(PET_SCRIPT)) {
-        log(`pet script missing: ${PET_SCRIPT}`)
-        return
-      }
-      const args = [
-        '-NoLogo', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
-        '-File', PET_SCRIPT,
+      const commonArgs = [
         '-StateFile', stateFile,
         '-BridgeUrl', `http://127.0.0.1:${port}`,
         '-InstanceId', instanceId,
@@ -249,10 +302,20 @@ export function apply(ctx) {
         '-AssetsDir', PET_DIR,
         '-LogFile', LOG_FILE,
       ]
+      const useGo = fs.existsSync(PET_BIN)
+      if (!useGo && !fs.existsSync(PET_SCRIPT)) {
+        log(`pet runtime missing: ${PET_BIN} / ${PET_SCRIPT}`)
+        return
+      }
       try {
-        const child = spawn('powershell.exe', args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] })
+        const child = useGo
+          ? spawn(PET_BIN, commonArgs, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] })
+          : spawn('powershell.exe', [
+            '-NoLogo', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+            '-File', PET_SCRIPT, ...commonArgs,
+          ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] })
         pet = child
-        log(`spawned pet pid=${child.pid} script=${PET_SCRIPT}`)
+        log(useGo ? `spawned go pet pid=${child.pid} bin=${PET_BIN}` : `spawned pet pid=${child.pid} script=${PET_SCRIPT}`)
         child.on('error', error => { log(`pet spawn error: ${error && error.message}`) })
         child.on('exit', (code, signal) => {
           log(`pet exited pid=${child.pid} code=${code} signal=${signal}`)

@@ -10,11 +10,13 @@ A borderless pixel-art whale-office desktop pet for DeepSeek Harness on Windows.
 
 ![鲸鱼工位桌宠预览：像素鲸鱼在办公室里工作、等审批、摸鱼、溜走](docs/preview.png)
 
-> **版本说明**：插件代码版本 **0.5.0**；美术素材来自 **DSH Pixel Whale Office Assets v3.1.0**（由 Gemini 协助生成）。素材版本和代码分开记。
+> **版本说明**：插件代码版本 **0.6.0**（原生 Go 运行时）；美术素材来自 **DSH Pixel Whale Office Assets v3.1.0**（由 Gemini 协助生成），侧边叠罗汉迷你素材来自 **mini-side assets v1.0**。素材版本和代码分开记。
 
 ## 它能做什么
 
 - **不嵌在 DSH 里**：独立的桌面顶层窗口，靠**逐像素 alpha 分层窗口**按办公室轮廓呈现（v0.1.4 起，不再用 1 位 `SetWindowRgn` 硬裁），没有矩形底板和标题栏；边缘保留素材自带的抗锯齿过渡，不会一圈毛刺，透明处仍可直接点到后面的窗口。
+- **原生 Go 运行时 + 侧边叠罗汉（v0.6.0）**：桌宠主体改为 Go 原生 Win32 分层窗口（`pet/dsh-whale-pet.exe`，自带全部素材、无第三方依赖；PowerShell 版保留为回退）。把办公室窗口拖到屏幕任意左/右边缘（含双屏之间的接缝）会先显示半透明叠罗汉预览，松手吸附成 42 DIP 宽的竖条：在忙的会话从下往上叠成迷你鲸鱼（working / 等审批红 `!` / 完工黄星），帽子逐帧跟着鲸鱼头走且下层帽子完整露出；点击鲸鱼打开对应会话，右键或往内拖回工位；没有活跃会话时缩成贴边的小鲸鱼徽章（不再消失到托盘），有会话忙起来会自动展开。
+- **多显示器 & 装修数据持久化（v0.6.0）**：窗口可在不同缩放比例的显示器间自由拖动，接缝可停靠、继续拖过接缝则跨到另一块屏；装修后的工位/摆件/主题、窗口位置与停靠偏好通过宿主桥接落盘，重启后保留；寻路沿设计好的走廊通道绕行，拖动后的家具与墙角咖啡机不再被穿模。
 - **六只鲸鱼实时映射会话状态**
   - 正在运行：坐进朝桌的旋转椅里敲键盘，显示器滚动青色代码行；
   - 等你审批／回答／处理：转椅转过来面对你、举小手，红色感叹号和琥珀色提示屏；
@@ -97,7 +99,7 @@ A borderless pixel-art whale-office desktop pet for DeepSeek Harness on Windows.
 
 ## 运行环境
 
-- **Windows 10/11**：桌宠是 Windows PowerShell 5.1 + WPF 写的独立进程（`powershell.exe -STA`），用 `AllowsTransparency=True` 的逐像素 alpha 分层窗口呈现办公室轮廓（v0.1.4 前是硬的 `SetWindowRgn`，会在斜边产生阶梯毛刺）；不依赖浏览器渲染。
+- **Windows 10/11**：桌宠默认由原生 Go 编写的独立进程（`pet/dsh-whale-pet.exe`）运行，用 Win32 `UpdateLayeredWindow` 逐像素 alpha 分层窗口呈现办公室轮廓；`pet/desktop-pet-modular.ps1`（Windows PowerShell 5.1 + WPF）保留为回退。均不依赖浏览器渲染。
 - **DSH Desktop**：Host 半在 `127.0.0.1:39527–39540` 中找一个可用端口起本机桥接，并监听 DSH 的关闭/插件卸载；Web 渲染端运行时发布会话列表与输入框焦点。DSH 完全退出时桌宠跟着退出。
 - **没有第三方依赖**，全部美术资源已经随包附带（`pet/` 与 `lib/assets/`）；运行时不联网（只在本机回环通信）。
 
@@ -108,11 +110,12 @@ dsh-whale-office/
 ├─ index.js                  Host half: loopback bridge + spawn pet process
 ├─ client.js                 Web half: publish session states, receive open commands
 ├─ cordis.patch.yml          DSH bundle patch (row id: whale-office)
-├─ package.json              DSH plugin/bundle manifest, version 0.5.0
+├─ package.json              DSH plugin/bundle manifest, version 0.6.0
 ├─ locale/{zh,en}.json       Plugin list title/description; detail preview pointers
 ├─ icon.png                  Plugin icon
 ├─ pet/
-│  ├─ desktop-pet.ps1        Windows PowerShell 5.1 + WPF desktop pet
+│  ├─ dsh-whale-pet.exe      原生 Go 桌宠（v0.6.0 默认运行时）
+│  ├─ desktop-pet-modular.ps1  Windows PowerShell 5.1 + WPF 回退版
 │  ├─ office_bg_cutout.png + office_bg_{christmas,lunar_new_year,halloween,mid_autumn,valentine,sakura_spring}_cutout.png
 │  │                           7 theme offices, each cropped 940×688
 │  ├─ whale_spritesheet.png  working whale+chair frames (240×240, 40×40 cells)
