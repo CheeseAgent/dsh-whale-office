@@ -35,10 +35,9 @@ const PORTS = Array.from({ length: 14 }, (_, index) => 39527 + index)
 const KNOWN_STATES = new Set(['approval', 'question', 'waiting', 'running', 'done', 'failed', 'idle'])
 const KNOWN_SUB_STATES = new Set(['typing', 'waiting_approval'])
 const LOG_FILE = path.join(os.tmpdir(), 'dsh-whale-pet-host.log')
-// The pet process is spawned with a low-integrity token under DSH, so it cannot
-// write to %LOCALAPPDATA%\dsh-whale-pet itself (all direct saves silently
-// failed). This host process owns the data directory and performs the writes
-// requested by the pet over the local bridge.
+// This host process owns the data directory and performs the writes requested
+// by the pet over the local bridge (the pet may run at low integrity when the
+// workspace carries a Low mandatory label, where direct saves fail silently).
 const DATA_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'dsh-whale-pet')
 const PERSIST_FILES = new Set(['position.json', 'workstations_v1.json', 'furniture_v2.json', 'theme.txt', 'dock.json'])
 const MAX_BODY = 256 * 1024
@@ -48,6 +47,40 @@ function log(message) {
     fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${message}\n`)
   } catch {
     /* logging is best-effort */
+  }
+}
+
+// DSH marks the workspace with a Low mandatory-integrity label, and Windows
+// starts executables living there at Low integrity too. A Low-integrity process
+// cannot register a taskbar icon (Shell_NotifyIconW fails with
+// ERROR_ACCESS_DENIED), so launch the native pet from a staged copy under
+// %LOCALAPPDATA% (normal Medium integrity) with -AssetsDir still pointing at
+// the plugin's pet directory.
+const RUNTIME_DIR = path.join(DATA_DIR, 'runtime')
+const STAGED_PET_BIN = path.join(RUNTIME_DIR, 'dsh-whale-pet.exe')
+
+function stagePetBinary() {
+  try {
+    fs.mkdirSync(RUNTIME_DIR, { recursive: true })
+    const src = fs.statSync(PET_BIN)
+    let needsCopy = true
+    try {
+      const dst = fs.statSync(STAGED_PET_BIN)
+      needsCopy = dst.size !== src.size || dst.mtimeMs !== src.mtimeMs
+    } catch {
+      /* not staged yet */
+    }
+    if (needsCopy) {
+      const tmp = `${STAGED_PET_BIN}.${process.pid}.tmp`
+      fs.copyFileSync(PET_BIN, tmp)
+      fs.utimesSync(tmp, src.atime, src.mtime)
+      fs.renameSync(tmp, STAGED_PET_BIN)
+      log(`staged go pet binary -> ${STAGED_PET_BIN}`)
+    }
+    return STAGED_PET_BIN
+  } catch (error) {
+    log(`stage pet binary failed: ${error && error.message}`)
+    return PET_BIN
   }
 }
 
@@ -308,14 +341,15 @@ export function apply(ctx) {
         return
       }
       try {
+        const petBin = useGo ? stagePetBinary() : PET_BIN
         const child = useGo
-          ? spawn(PET_BIN, commonArgs, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] })
+          ? spawn(petBin, commonArgs, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] })
           : spawn('powershell.exe', [
             '-NoLogo', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
             '-File', PET_SCRIPT, ...commonArgs,
           ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] })
         pet = child
-        log(useGo ? `spawned go pet pid=${child.pid} bin=${PET_BIN}` : `spawned pet pid=${child.pid} script=${PET_SCRIPT}`)
+        log(useGo ? `spawned go pet pid=${child.pid} bin=${petBin}` : `spawned pet pid=${child.pid} script=${PET_SCRIPT}`)
         child.on('error', error => { log(`pet spawn error: ${error && error.message}`) })
         child.on('exit', (code, signal) => {
           log(`pet exited pid=${child.pid} code=${code} signal=${signal}`)

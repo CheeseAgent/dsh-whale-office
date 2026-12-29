@@ -439,3 +439,13 @@ test('v3.0 aux: pixel font (OFL) and floor-safe idle network with chat spots are
     }
   }
 });
+
+test('go pet is staged out of the Low-labeled workspace so the tray icon can register', () => {
+  const host = fs.readFileSync(path.join(ROOT, 'index.js'), 'utf8');
+  assert.match(host, /const RUNTIME_DIR = path\.join\(DATA_DIR, 'runtime'\)/);
+  assert.match(host, /const STAGED_PET_BIN = path\.join\(RUNTIME_DIR, 'dsh-whale-pet\.exe'\)/);
+  assert.match(host, /function stagePetBinary\(\)/);
+  assert.match(host, /const petBin = useGo \? stagePetBinary\(\) : PET_BIN/);
+  assert.match(host, /spawn\(petBin, commonArgs/);
+  assert.match(host, /'-AssetsDir', PET_DIR/);
+});
