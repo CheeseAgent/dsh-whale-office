@@ -1,210 +1,377 @@
 package main
 
-// Obstacle model + moved-furniture checks for the dynamic router (see
-// nav_route.go for the corridor-following RouteNav itself). Obstacles are
-// ellipses for loose visibility tests plus exact sprite-footprint boxes for
-// furniture dragged away from its default spot.
+// Footprint-based navigation model.
+//
+// Every desk, every chair and every visible prop contributes a measured
+// convex ground polygon (see footprints.go). The whale's ground contact is
+// an ellipse about 62 native px wide, which becomes a circle of radius
+// navClearance in "iso-scaled" space (x unchanged, y doubled so the 2:1
+// isometric floor is metric). A cell is walkable when its centre is inside
+// the room floor diamond and at least navClearance away from every obstacle
+// polygon.
+//
+// Chairs are special: a whale sits *on* its own chair, so chair footprints
+// are tracked per-chair (bitmask) and the chair at a route endpoint is
+// exempted for that route. Everything else is a hard obstacle regardless of
+// whether the furniture was moved.
 
 import (
+	"fmt"
 	"math"
+	"strings"
+)
+
+const (
+	navStep       = 4.0
+	navClearance  = 27.0
+	navFloorInset = 10.0
+	navX0         = 156.0
+	navY0         = 228.0
+	navX1         = 1180.0
+	navY1         = 752.0
+)
+
+// walkFloorPoly is the room's walkable 9x9-tile diamond (tile half diagonals
+// 55.5 x 27.75), measured from the union of the PlacementSlots grid.
+var walkFloorPoly = []Point{
+	{X: 168.0, Y: 490.2}, {X: 667.5, Y: 240.45},
+	{X: 1167.0, Y: 490.2}, {X: 667.5, Y: 739.95},
+}
+
+type navObsKind uint8
+
+const (
+	navObsDesk navObsKind = iota
+	navObsChair
+	navObsProp
 )
 
 type navObstacle struct {
-	cx, cy, rx, ry float64
+	name  string
+	kind  navObsKind
+	index int // station index for desks / chairs, -1 for props
+	poly  []Point
 }
 
+// navObstacles returns the measured ground footprint of every desk, chair
+// and visible prop in the current layout.
 func (w *World) navObstacles() []navObstacle {
-	obs := make([]navObstacle, 0, 6+len(PropOrder))
-	for i := range w.Stations {
+	obs := make([]navObstacle, 0, 12+len(PropOrder))
+	for i := 0; i < 6; i++ {
 		st := &w.Stations[i]
-		// desk body (native px). Seat point sits outside this ellipse.
-		obs = append(obs, navObstacle{cx: st.DeskX, cy: st.DeskY - 38.0, rx: 86.0, ry: 34.0})
+		obs = append(obs, navObstacle{
+			name:  "desk" + itoa(i),
+			kind:  navObsDesk,
+			index: i,
+			poly:  deskFootprintAt(st.DeskX, st.DeskY),
+		})
+	}
+	for i := 0; i < 6; i++ {
+		st := &w.Stations[i]
+		obs = append(obs, navObstacle{
+			name:  "chair" + itoa(i),
+			kind:  navObsChair,
+			index: i,
+			poly:  chairFootprintAt(st.SeatX(), st.SeatY()),
+		})
 	}
 	for _, id := range PropOrder {
-		def, ok := PropDefs[id]
-		if !ok {
-			continue
-		}
-		if def.Kind == "holiday" && def.Theme != w.ThemeName {
+		if !w.propVisible(id) {
 			continue
 		}
 		pos, ok := w.PropState[id]
 		if !ok {
 			continue
 		}
-		sc := def.Scale
-		if sc == 0 {
-			sc = 1
+		if poly := propFootprintPoly(id, pos); len(poly) >= 3 {
+			obs = append(obs, navObstacle{name: id, kind: navObsProp, index: -1, poly: poly})
 		}
-		rx := def.Width * sc * 0.30
-		ry := 24.0
-		cy := pos.Y - 10.0
-		if def.Kind == "facility" {
-			// Facilities are tall upright sprites (cooler / coffee machine):
-			// cover their real visual body so whales cannot walk through them
-			// or stand inside them.
-			rx = def.Width * sc * 0.36
-			ry = def.Height * sc * 0.30
-			cy = pos.Y - def.Height*sc*0.30
-		}
-		if id == "mooncakes_table" {
-			rx = 50.0
-			ry = 24.0
-		}
-		if rx < 18 {
-			rx = 18
-		}
-		obs = append(obs, navObstacle{cx: pos.X, cy: cy, rx: rx, ry: ry})
 	}
 	return obs
 }
 
-// navBox is an axis-aligned native-pixel visual footprint (desk / prop sprite
-// bounds) used for obstacles that were moved away from their default spot.
-type navBox struct{ l, t, r, b float64 }
-
-// movedObstacleBoxes returns visual footprints of desks and visible props that
-// are no longer at the position the pre-baked corridor routes were designed
-// for. Baked routes are trusted around default furniture (they were authored
-// for it), but must be rejected when something was dragged onto them.
-func (w *World) movedObstacleBoxes() []navBox {
-	boxes := make([]navBox, 0, 8)
-	for i := 0; i < 6 && i < len(stationDefaults); i++ {
-		st := &w.Stations[i]
-		if math.Abs(st.DeskX-stationDefaults[i].DeskX) < 0.5 && math.Abs(st.DeskY-stationDefaults[i].DeskY) < 0.5 {
-			continue
+// polyContains reports whether p lies inside the convex polygon (edges
+// included).
+func polyContains(poly []Point, p Point) bool {
+	inside := false
+	n := len(poly)
+	for i := 0; i < n; i++ {
+		a, b := poly[i], poly[(i+1)%n]
+		if (a.Y > p.Y) != (b.Y > p.Y) {
+			xi := a.X + (p.Y-a.Y)*(b.X-a.X)/(b.Y-a.Y)
+			if p.X < xi {
+				inside = !inside
+			}
 		}
-		boxes = append(boxes, navBox{st.DeskX - 88, st.DeskY - 152, st.DeskX + 88, st.DeskY + 10})
 	}
-	for _, id := range PropOrder {
-		def, ok := PropDefs[id]
-		if !ok || !w.propVisible(id) {
-			continue
-		}
-		pos, ok := w.PropState[id]
-		if !ok {
-			continue
-		}
-		defSlot := def.DefaultSlot
-		if defSlot < 0 || defSlot >= len(PlacementSlots) {
-			continue
-		}
-		defPos := PlacementSlots[defSlot]
-		if pos.Slot == defSlot && !pos.Flip && math.Abs(pos.X-defPos.X) < 0.5 && math.Abs(pos.Y-defPos.Y) < 0.5 {
-			continue
-		}
-		sc := def.Scale
-		if sc == 0 {
-			sc = 1
-		}
-		ox, oy := propDrawOffset(def, pos.Flip)
-		left := pos.X + ox - def.PivotX*sc
-		top := pos.Y + oy - def.PivotY*sc
-		boxes = append(boxes, navBox{left + 6, top + 8, left + def.Width*sc - 6, top + def.Height*sc - 6})
-	}
-	return boxes
+	return inside
 }
 
-// polylineHitsBoxes reports whether any segment passes through the interior of
-// a visual footprint box (sampled every ~5 native px).
-func polylineHitsBoxes(pts []Point, boxes []navBox) bool {
-	if len(boxes) == 0 || len(pts) < 2 {
-		return false
+// polyDistScaled returns the distance from p to the polygon in iso-scaled
+// space (x native, y doubled). Zero when p is inside.
+func polyDistScaled(poly []Point, p Point) float64 {
+	if polyContains(poly, p) {
+		return 0
 	}
-	for k := 0; k+1 < len(pts); k++ {
-		a, b := pts[k], pts[k+1]
-		L := dist2d(a, b)
-		n := int(L/5.0) + 1
-		if n > 400 {
-			n = 400
+	px, py := p.X, p.Y*2.0
+	best := math.Inf(1)
+	n := len(poly)
+	for i := 0; i < n; i++ {
+		a, b := poly[i], poly[(i+1)%n]
+		ax, ay := a.X, a.Y*2.0
+		bx, by := b.X, b.Y*2.0
+		dx, dy := bx-ax, by-ay
+		l2 := dx*dx + dy*dy
+		t := 0.0
+		if l2 > 1e-9 {
+			t = ((px-ax)*dx + (py-ay)*dy) / l2
+			if t < 0 {
+				t = 0
+			} else if t > 1 {
+				t = 1
+			}
 		}
-		for s := 0; s <= n; s++ {
-			t := float64(s) / float64(n)
-			x := a.X + (b.X-a.X)*t
-			y := a.Y + (b.Y-a.Y)*t
-			for _, bx := range boxes {
-				if x > bx.l && x < bx.r && y > bx.t && y < bx.b {
-					return true
+		ddx, ddy := px-(ax+t*dx), py-(ay+t*dy)
+		d := math.Sqrt(ddx*ddx + ddy*ddy)
+		if d < best {
+			best = d
+		}
+	}
+	return best
+}
+
+// floorDistScaled returns the signed distance (iso-scaled px) from p to the
+// room floor diamond border; positive inside.
+func floorDistScaled(p Point) float64 {
+	dx := math.Abs(p.X - 667.5)
+	dy := math.Abs(p.Y-490.2) * 2.0
+	return (499.5 - dx - dy) / math.Sqrt2
+}
+
+// navGrid is the cached per-layout walkability raster. other marks cells
+// blocked by the floor border, by any desk body + desk clearance rim or by
+// any prop clearance zone (all permanently blocking). chairs marks the chair
+// clearance zones (bit i = chair i): a whale sitting on its own chair may
+// walk through that chair's ring, so the ring is exempted for the chair that
+// contains a route endpoint.
+type navGrid struct {
+	key       string
+	cols      int
+	rows      int
+	other     []bool
+	chairs    []uint8
+	deskPolys [][]Point
+}
+
+func (w *World) navLayoutKey() string {
+	var b strings.Builder
+	b.WriteString(w.ThemeName)
+	for i := 0; i < 6; i++ {
+		st := &w.Stations[i]
+		fmt.Fprintf(&b, "|s%d:%.2f,%.2f", i, st.DeskX, st.DeskY)
+	}
+	for _, id := range PropOrder {
+		pos, ok := w.PropState[id]
+		if !ok {
+			b.WriteString("|" + id + ":x")
+			continue
+		}
+		fmt.Fprintf(&b, "|%s:%.2f,%.2f,%t", id, pos.X, pos.Y, pos.Flip)
+	}
+	return b.String()
+}
+
+func (w *World) navGrid() *navGrid {
+	key := w.navLayoutKey()
+	if w.navCache != nil && w.navCache.key == key {
+		return w.navCache
+	}
+	cols := int(math.Round((navX1-navX0)/navStep)) + 1
+	rows := int(math.Round((navY1-navY0)/navStep)) + 1
+	g := &navGrid{
+		key:    key,
+		cols:   cols,
+		rows:   rows,
+		other:  make([]bool, cols*rows),
+		chairs: make([]uint8, cols*rows),
+	}
+	obs := w.navObstacles()
+	for i := range obs {
+		if obs[i].kind == navObsDesk {
+			g.deskPolys = append(g.deskPolys, obs[i].poly)
+		}
+	}
+	for iy := 0; iy < rows; iy++ {
+		y := navY0 + float64(iy)*navStep
+		for ix := 0; ix < cols; ix++ {
+			x := navX0 + float64(ix)*navStep
+			idx := iy*cols + ix
+			p := Point{X: x, Y: y}
+			if floorDistScaled(p) < navFloorInset {
+				g.other[idx] = true
+				continue
+			}
+			for oi := range obs {
+				o := &obs[oi]
+				if o.kind == navObsChair {
+					if polyDistScaled(o.poly, p) < navClearance {
+						g.chairs[idx] |= 1 << uint(o.index)
+					}
+					continue
+				}
+				// Desks and props are permanent obstacles: the desk body hull
+				// plus the whale clearance ring (which also gives a 2.5px
+				// safety rim so grid segments can never graze the desk hull).
+				if polyDistScaled(o.poly, p) < navClearance {
+					g.other[idx] = true
+					break
 				}
 			}
 		}
 	}
-	return false
+	w.navCache = g
+	return g
 }
 
-func (w *World) segClearForNav(a, b Point, obs []navObstacle, boxes []navBox) bool {
-	if !w.segmentClear(a, b, obs) {
+func (g *navGrid) cellWalkable(ix, iy int, exempt uint8) bool {
+	if ix < 0 || iy < 0 || ix >= g.cols || iy >= g.rows {
 		return false
 	}
-	return !polylineHitsBoxes([]Point{a, b}, boxes)
+	i := iy*g.cols + ix
+	if g.other[i] {
+		return false
+	}
+	return g.chairs[i]&^exempt == 0
 }
 
-// segmentClearStrict is used for visibility hops (endpoint attachments and
-// direct point-to-point shortcuts): unlike segmentClear it also rejects a
-// segment whose endpoint lies inside an obstacle. Otherwise a point could
-// "teleport" to a corridor vertex hidden inside a desk ellipse and carve a
-// straight line across several desks from there.
-func (w *World) segmentClearStrict(a, b Point, obs []navObstacle, boxes []navBox) bool {
-	for _, o := range obs {
-		if o.contains(a) || o.contains(b) {
+// pointWalkable reports whether the grid cell containing p is walkable.
+func (g *navGrid) pointWalkable(p Point, exempt uint8) bool {
+	ix := int(math.Round((p.X - navX0) / navStep))
+	iy := int(math.Round((p.Y - navY0) / navStep))
+	return g.cellWalkable(ix, iy, exempt)
+}
+
+// pointWalkableNav is the grid test plus an exact desk-body/clearance test,
+// so a sample point that rasterises into an exempted chair-ring cell near a
+// desk can never sneak into the desk's footprint or its clearance rim.
+func (w *World) pointWalkableNav(g *navGrid, p Point, exempt uint8) bool {
+	for _, dp := range g.deskPolys {
+		if polyDistScaled(dp, p) < navClearance-2.0 {
 			return false
 		}
-		if segmentHitsEllipse(a, b, o) {
+	}
+	return g.pointWalkable(p, exempt)
+}
+
+// pointClear is the exact geometric clearance test (no rasterisation).
+// Desks and props always keep the full clearance; a chair's ring is skipped
+// for the exempted own seat i (bit i set).
+func (w *World) pointClear(p Point, exempt uint8) bool {
+	if floorDistScaled(p) < navFloorInset {
+		return false
+	}
+	for _, o := range w.navObstacles() {
+		if o.kind == navObsChair && exempt&(1<<uint(o.index)) != 0 {
+			continue
+		}
+		if polyDistScaled(o.poly, p) < navClearance {
 			return false
 		}
 	}
-	return !polylineHitsBoxes([]Point{a, b}, boxes)
+	return true
 }
 
-func (o navObstacle) contains(p Point) bool {
-	dx := (p.X - o.cx) / o.rx
-	dy := (p.Y - o.cy) / o.ry
-	return dx*dx+dy*dy < 1.0
+// nearestWalkablePoint finds the closest walkable grid cell centre around p.
+func (w *World) nearestWalkablePoint(p Point, exempt uint8, maxRadius float64) (Point, bool) {
+	g := w.navGrid()
+	bx := int(math.Round((p.X - navX0) / navStep))
+	by := int(math.Round((p.Y - navY0) / navStep))
+	if g.cellWalkable(bx, by, exempt) {
+		return Point{X: navX0 + float64(bx)*navStep, Y: navY0 + float64(by)*navStep}, true
+	}
+	maxR := int(math.Ceil(maxRadius / navStep))
+	bestD := math.Inf(1)
+	var best Point
+	found := false
+	for r := 1; r <= maxR; r++ {
+		for iy := by - r; iy <= by+r; iy++ {
+			for ix := bx - r; ix <= bx+r; ix++ {
+				if absInt(ix-bx) != r && absInt(iy-by) != r {
+					continue
+				}
+				if !g.cellWalkable(ix, iy, exempt) {
+					continue
+				}
+				cx := navX0 + float64(ix)*navStep
+				cy := navY0 + float64(iy)*navStep
+				d := (cx-p.X)*(cx-p.X) + (cy-p.Y)*(cy-p.Y)
+				if d < bestD {
+					bestD = d
+					best = Point{X: cx, Y: cy}
+					found = true
+				}
+			}
+		}
+		if found {
+			return best, true
+		}
+	}
+	return Point{}, false
 }
 
-// segmentHitsEllipse reports whether the open segment a-b passes through the
-// ellipsoid-scaled circle. Endpoints inside the obstacle are allowed (drink
-// stands and seats sit right next to furniture).
-func segmentHitsEllipse(a, b Point, o navObstacle) bool {
-	if o.rx <= 0 || o.ry <= 0 {
-		return false
+func absInt(v int) int {
+	if v < 0 {
+		return -v
 	}
-	if o.contains(a) || o.contains(b) {
-		return false
+	return v
+}
+
+// snapWalkPoint returns p unchanged when it has full whale clearance;
+// otherwise it snaps to the nearest walkable cell centre.
+func (w *World) snapWalkPoint(p Point) (Point, bool) {
+	if w.pointClear(p, 0) {
+		return p, true
 	}
-	ax := (a.X - o.cx) / o.rx
-	ay := (a.Y - o.cy) / o.ry
-	bx := (b.X - o.cx) / o.rx
-	by := (b.Y - o.cy) / o.ry
-	dx := bx - ax
-	dy := by - ay
-	A := dx*dx + dy*dy
-	if A < 1e-9 {
-		return false
-	}
-	B := 2 * (ax*dx + ay*dy)
-	C := ax*ax + ay*ay - 1
-	disc := B*B - 4*A*C
-	if disc < 0 {
-		return false
-	}
-	sq := math.Sqrt(disc)
-	t1 := (-B - sq) / (2 * A)
-	t2 := (-B + sq) / (2 * A)
-	// any intersection with the interior of the segment counts
-	if (t1 > 0.02 && t1 < 0.98) || (t2 > 0.02 && t2 < 0.98) {
+	return w.nearestWalkablePoint(p, 0, 240)
+}
+
+// polylineWalkable samples a polyline every ~2 native px against the cached
+// walkability grid.
+func (w *World) polylineWalkable(pts []Point, exempt uint8) bool {
+	if len(pts) == 0 {
 		return true
 	}
-	// segment fully inside obstacle
-	if t1 <= 0 && t2 >= 1 {
-		return true
+	g := w.navGrid()
+	if !w.pointWalkableNav(g, pts[0], exempt) {
+		return false
 	}
-	return false
+	for k := 0; k+1 < len(pts); k++ {
+		a, b := pts[k], pts[k+1]
+		l := dist2d(a, b)
+		n := int(l/2.0) + 1
+		for s := 1; s <= n; s++ {
+			t := float64(s) / float64(n)
+			p := Point{X: a.X + (b.X-a.X)*t, Y: a.Y + (b.Y-a.Y)*t}
+			if !w.pointWalkableNav(g, p, exempt) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
-func (w *World) segmentClear(a, b Point, obs []navObstacle) bool {
-	for _, o := range obs {
-		if segmentHitsEllipse(a, b, o) {
+// segmentWalkable checks one segment against the cached walkability grid.
+func (w *World) segmentWalkable(a, b Point, exempt uint8) bool {
+	g := w.navGrid()
+	if !w.pointWalkableNav(g, a, exempt) || !w.pointWalkableNav(g, b, exempt) {
+		return false
+	}
+	l := dist2d(a, b)
+	n := int(l/2.0) + 1
+	for s := 1; s < n; s++ {
+		t := float64(s) / float64(n)
+		p := Point{X: a.X + (b.X-a.X)*t, Y: a.Y + (b.Y-a.Y)*t}
+		if !w.pointWalkableNav(g, p, exempt) {
 			return false
 		}
 	}

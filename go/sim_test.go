@@ -525,14 +525,16 @@ func TestIdleRoutePointsAndTripLifecycle(t *testing.T) {
 		t.Fatalf("IdleNodePoint(s0)=%+v ok=%v want %v,%v", p, ok, w.Stations[0].SeatX(), w.Stations[0].SeatY())
 	}
 	v1, ok := w.IdleNodePoint("visit1")
-	off := visitOffsets[1]
-	if !ok || v1.X != w.Stations[1].SeatX()+off.X || v1.Y != w.Stations[1].SeatY()+off.Y {
-		t.Fatalf("IdleNodePoint(visit1)=%+v", v1)
+	if !ok || v1 != w.visitPoint(1) {
+		t.Fatalf("IdleNodePoint(visit1)=%+v want visitPoint(1)=%+v", v1, w.visitPoint(1))
 	}
-	// static->static route on default layout returns the baked polyline verbatim
+	// static->static route is routed live between the snapped node positions
+	// (the baked table only supplies authored node coordinates).
 	r := w.IdleRoutePoints("loop0", "loop1")
-	if len(r) != 2 || r[0] != (Point{0, 0}) || r[1] != (Point{1, 1}) {
-		t.Fatalf("static route should be baked, got %+v", r)
+	from, _ := w.IdleNodePoint("loop0")
+	to, _ := w.IdleNodePoint("loop1")
+	if len(r) < 2 || r[0] != from || r[len(r)-1] != to {
+		t.Fatalf("static route should connect live nodes %v..%v, got %+v", from, to, r)
 	}
 	// dynamic endpoint routes via RouteNav (endpoints are the dynamic nodes)
 	r2 := w.IdleRoutePoints("s0", "loop0")
@@ -756,7 +758,7 @@ func TestApplyStationMoveEffectsReturnAndChat(t *testing.T) {
 	if chat.Activity != "chat" || chat.ChatTargetSeat != 0 || chat.DestNode != "visit0" || chat.StartedAt != 1500 {
 		t.Fatalf("chat trip not retargeted: %+v", chat)
 	}
-	visit := Point{X: newSeat.X + visitOffsets[0].X, Y: newSeat.Y + visitOffsets[0].Y}
+	visit := w.visitPoint(0)
 	if chat.Points[len(chat.Points)-1] != visit {
 		t.Fatalf("chat walk should end at new visit %+v, got %+v", visit, chat.Points[len(chat.Points)-1])
 	}
@@ -770,7 +772,7 @@ func TestApplyStationMoveEffectsReturnAndChat(t *testing.T) {
 	if chat.StayAt == nil {
 		t.Fatalf("chat StayAt cleared")
 	}
-	visit2 := Point{X: w.Stations[0].SeatX() + visitOffsets[0].X, Y: w.Stations[0].SeatY() + visitOffsets[0].Y}
+	visit2 := w.visitPoint(0)
 	if *chat.StayAt != visit2 || chat.Points[len(chat.Points)-1] != visit2 {
 		t.Fatalf("chat stay re-anchor failed: stay=%+v last=%+v want %+v", chat.StayAt, chat.Points[len(chat.Points)-1], visit2)
 	}

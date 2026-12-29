@@ -230,6 +230,7 @@ type World struct {
 	ThemeName          string
 	DecorMode          bool
 	IdleNetwork        *IdleNetwork
+	navCache           *navGrid
 
 	// Pointer / drag state
 	Down         bool

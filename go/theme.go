@@ -94,6 +94,8 @@ func (w *World) setThemeChoice(choice string, now time.Time) {
 	w.ThemeChoice = choice
 	w.ThemeName = resolved
 	w.resolvePropCollisions()
+	w.rebuildAllStationPaths()
+	w.rerouteAfterLayoutChange(w.NowMs)
 	_ = w.saveDataFile("theme.txt", []byte(choice))
 	logf("theme choice=%s resolved=%s", choice, resolved)
 }

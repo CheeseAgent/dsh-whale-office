@@ -751,6 +751,24 @@ func (cp *renderComposer) drawSubExit(slotKey int, slot *SubSlot, base, seqImg, 
 	}
 }
 
+// whaleApproachZ lifts a walking whale's depth to the seated depth while it
+// is in the approach zone of its own chair. Without this the desk (drawn at
+// z=DeskY) covers the whale for the last few pixels of the walk to the seat
+// (SeatY=DeskY-4) and the first pixels of leaving it, which looked like the
+// whale diving under the desk.
+func (cp *renderComposer) whaleApproachZ(i int, pos Point) float64 {
+	if i < 0 || i >= 6 {
+		return pos.Y
+	}
+	st := &cp.w.Stations[i]
+	if math.Abs(pos.X-st.SeatX()) <= 72.0 && math.Abs(pos.Y-st.SeatY()) <= 40.0 {
+		if sz := st.SeatZ(); sz > pos.Y {
+			return sz
+		}
+	}
+	return pos.Y
+}
+
 // addTravelWhale renders a whale walking between the door and its seat (or
 // sneaking out in an idle trip).
 func (cp *renderComposer) addTravelWhale(i int, pos Point, animName string, flip bool, opacity float64, sneak bool, sessionID string) {
@@ -761,7 +779,7 @@ func (cp *renderComposer) addTravelWhale(i int, pos Point, animName string, flip
 	}
 	frames := a.WhaleFrames[animName]
 	idx := frameIdx(cp.now, float64(i)*83.0, def.FPS, animFrameCount(def, len(frames)))
-	z := roundHalfEven(pos.Y)
+	z := roundHalfEven(cp.whaleApproachZ(i, pos))
 	base := 30 + i*16
 	cp.addWhaleFrame(frames, idx, pos.X, pos.Y, flip, opacity, z, base+2)
 	if sneak {
@@ -817,7 +835,7 @@ func (cp *renderComposer) addIdleWhale(i int, pos Point, animName string, flip b
 	if animName == "walk_idle" {
 		bob = -math.Abs(math.Sin(cp.now/115.0+float64(i)*1.7)) * 2.4
 	}
-	z := roundHalfEven(pos.Y)
+	z := roundHalfEven(cp.whaleApproachZ(i, pos))
 	base := 30 + i*16
 	cp.addWhaleFrame(frames, idx, pos.X, pos.Y+bob, flip, 1.0, z, base+2)
 	cp.addWhaleShadow(i, pos, 24.0, 5.5, 0.95)

@@ -98,6 +98,9 @@ func (w *World) standPoint(id string) (Point, bool) {
 	}
 	first := Point{X: pos.X + def.InteractX, Y: pos.Y + def.InteractY}
 	if len(PlacementSlots) == 0 || def.InteractX == 0 {
+		if sp, ok := w.snapWalkPoint(first); ok {
+			return sp, true
+		}
 		return first, true
 	}
 	// A dragged facility can end up against the opposite wall (e.g. the coffee
@@ -125,12 +128,38 @@ func (w *World) standPoint(id string) (Point, bool) {
 	inCore := func(p Point) bool {
 		return p.X >= minX+coreMargin && p.X <= maxX-coreMargin && p.Y >= minY+coreMargin && p.Y <= maxY-coreMargin
 	}
+	firstWalkable := func(p Point) bool {
+		// Prefer the side whose stand point has real whale clearance; if the
+		// nominal point is clear but only barely (e.g. next to the machine's
+		// footprint), snapping would move the whale slightly — that is fine
+		// and keeps it out of the sprite.
+		return w.pointClear(p, 0)
+	}
+	// Pick the side that keeps the whale inside the floor core; within that
+	// side prefer the exact interact point when it has full clearance,
+	// otherwise snap it slightly (e.g. a few px away from a nearby desk).
 	if inCore(first) {
-		return first, true
+		if firstWalkable(first) {
+			return first, true
+		}
+		if sp, ok := w.snapWalkPoint(first); ok {
+			return sp, true
+		}
 	}
 	mirror := Point{X: pos.X - def.InteractX, Y: pos.Y + def.InteractY}
 	if inCore(mirror) {
-		return mirror, true
+		if firstWalkable(mirror) {
+			return mirror, true
+		}
+		if sp, ok := w.snapWalkPoint(mirror); ok {
+			return sp, true
+		}
+	}
+	if sp, ok := w.snapWalkPoint(first); ok {
+		return sp, true
+	}
+	if sp, ok := w.snapWalkPoint(mirror); ok {
+		return sp, true
 	}
 	return first, true
 }
@@ -378,8 +407,10 @@ func (w *World) resetProps() {
 		w.PropState[id] = PropState{Slot: slot, X: sp.X, Y: sp.Y}
 	}
 	w.resolvePropCollisions()
+	w.rebuildAllStationPaths()
 	w.syncIdleDrinkTrips("water_cooler", w.NowMs)
 	w.syncIdleDrinkTrips("coffee_machine", w.NowMs)
+	w.rerouteAfterLayoutChange(w.NowMs)
 	if err := w.saveProps(); err != nil {
 		logf("prop save failed: %v", err)
 	}
@@ -411,7 +442,7 @@ func (w *World) syncIdleDrinkTrips(facilityID string, now float64) {
 			}
 			// Keep the network gateway as destination, then final leg to stand.
 			var gateway Point
-			if gw, ok := w.IdleNetwork.Nodes[trip.DestNode]; ok {
+			if gw, ok := w.IdleNodePoint(trip.DestNode); ok {
 				gateway = gw
 			}
 			var pts []Point

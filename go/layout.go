@@ -53,6 +53,7 @@ func (w *World) InitLayout() {
 	w.initProps()
 	w.updateDynamicOccupiedSlots()
 	w.resolvePropCollisions()
+	w.rebuildAllStationPaths()
 }
 
 // recomputeDerived fills RevPath/Total/EnterMs/ExitMs from Path.
@@ -67,24 +68,28 @@ func (s *Station) recomputeDerived() {
 	s.ExitMs = s.Total / 100.0 * 1000.0
 }
 
-// rebuildStationPath generates the door->seat route for station i. Unmoved
-// default stations keep their hand-drawn path for pixel parity.
+// rebuildStationPath generates the door->seat route for station i from the
+// current measured furniture footprints. The old hand-drawn default polylines
+// cut straight through desks (and under the tabletop), so every station is
+// routed through RouteNav regardless of whether it sits at its default spot.
 func (w *World) rebuildStationPath(i int) {
 	st := &w.Stations[i]
-	d := stationDefaults[i]
-	unmoved := math.Abs(st.DeskX-d.DeskX) < 0.001 && math.Abs(st.DeskY-d.DeskY) < 0.001
-	if unmoved {
-		st.Path = append([]Point(nil), d.Path...)
-	} else {
-		door := Point{X: 455, Y: 360}
-		seat := Point{X: st.SeatX(), Y: st.SeatY()}
-		pts := w.RouteNav(door, seat)
-		if len(pts) < 2 {
-			pts = []Point{door, {X: st.SeatX() - 78, Y: st.SeatY() - 6}, seat}
-		}
-		st.Path = pts
+	door := Point{X: 455, Y: 360}
+	seat := Point{X: st.SeatX(), Y: st.SeatY()}
+	pts := w.RouteNav(door, seat)
+	if len(pts) < 2 {
+		pts = []Point{door, {X: st.SeatX() - 78, Y: st.SeatY() - 6}, seat}
 	}
+	st.Path = pts
 	st.recomputeDerived()
+}
+
+// rebuildAllStationPaths refreshes all six door->seat routes after any
+// layout or furniture change (desks, props, theme visibility).
+func (w *World) rebuildAllStationPaths() {
+	for i := 0; i < 6; i++ {
+		w.rebuildStationPath(i)
+	}
 }
 
 // loadSavedStations applies workstations_v1.json (bounds + full 3x3 only) and
@@ -372,9 +377,10 @@ func (w *World) commitStationAnchor(i int, x, y, now float64) bool {
 	}
 	st.DeskX = x
 	st.DeskY = y
-	w.rebuildStationPath(i)
 	w.updateDynamicOccupiedSlots()
+	w.rebuildAllStationPaths()
 	w.ApplyStationMoveEffects(i, now)
+	w.rerouteAfterLayoutChange(now)
 	return true
 }
 
@@ -385,14 +391,14 @@ func (w *World) ResetStations(now float64) {
 		d := stationDefaults[i]
 		st.DeskX = d.DeskX
 		st.DeskY = d.DeskY
-		st.Path = append([]Point(nil), d.Path...)
-		st.recomputeDerived()
 	}
 	w.updateDynamicOccupiedSlots()
 	w.resolvePropCollisions()
+	w.rebuildAllStationPaths()
 	for i := range w.Stations {
 		w.ApplyStationMoveEffects(i, now)
 	}
+	w.rerouteAfterLayoutChange(now)
 	w.saveStations()
 	logf("workstations reset to defaults")
 }

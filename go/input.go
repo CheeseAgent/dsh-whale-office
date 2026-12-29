@@ -452,6 +452,8 @@ func (g *guiState) onMouseUp(lParam uintptr) {
 					logf("prop save failed: %v", err)
 				}
 				w.syncIdleDrinkTrips(dragID, now)
+				w.rebuildAllStationPaths()
+				w.rerouteAfterLayoutChange(now)
 			} else {
 				pos := w.PropState[dragID]
 				pos.Flip = !pos.Flip
@@ -460,6 +462,8 @@ func (g *guiState) onMouseUp(lParam uintptr) {
 				if err := w.saveProps(); err != nil {
 					logf("prop save failed: %v", err)
 				}
+				w.rebuildAllStationPaths()
+				w.rerouteAfterLayoutChange(now)
 				logf("prop flip=%v id=%s", pos.Flip, dragID)
 			}
 		}

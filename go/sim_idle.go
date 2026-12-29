@@ -7,37 +7,33 @@ package main
 
 import "math"
 
-// isDynamicIdleNode reports whether key is a station node (s0..s5) or a chat
-// visit spot (visit0..visit5), whose live positions follow the stations.
-func isDynamicIdleNode(key string) bool {
-	if len(key) == 2 && key[0] == 's' && key[1] >= '0' && key[1] <= '5' {
-		return true
+// visitPoint returns the standing spot of a chat visitor next to seat i.
+// The nominal offset follows the station, but when furniture footprints
+// crowd that spot it snaps to the nearest walkable floor cell so the
+// visitor never stands inside a desk, chair or prop.
+func (w *World) visitPoint(i int) Point {
+	if i < 0 || i >= 6 {
+		return Point{}
 	}
-	if len(key) == 6 && key[:5] == "visit" && key[5] >= '0' && key[5] <= '5' {
-		return true
+	st := &w.Stations[i]
+	off := visitOffsets[i]
+	p := Point{X: st.SeatX() + off.X, Y: st.SeatY() + off.Y}
+	if sp, ok := w.snapWalkPoint(p); ok {
+		return sp
 	}
-	return false
-}
-
-// stationsAtDefaultLayout reports whether all six stations sit at their
-// original anchors (so pre-baked static routes remain valid).
-func (w *World) stationsAtDefaultLayout() bool {
-	for i := 0; i < 6 && i < len(stationDefaults); i++ {
-		st := &w.Stations[i]
-		if math.Abs(st.DeskX-stationDefaults[i].DeskX) > 0.001 || math.Abs(st.DeskY-stationDefaults[i].DeskY) > 0.001 {
-			return false
-		}
-	}
-	return true
+	return p
 }
 
 // IdleNodePoint / GetIdleNodePoint return the live position of a network node.
-// s0..s5 follow the station seats; visit0..5 follow seat + visitOffsets.
+// s0..s5 follow the station seats; visit0..5 are the snapped chat spots;
+// every static node is snapped to a walkable cell when its authored position
+// falls inside a footprint (e.g. after dragging a desk or prop onto it).
 func (w *World) IdleNodePoint(key string) (Point, bool) {
 	if w.IdleNetwork == nil {
 		return Point{}, false
 	}
-	if _, ok := w.IdleNetwork.Nodes[key]; !ok {
+	p, ok := w.IdleNetwork.Nodes[key]
+	if !ok {
 		return Point{}, false
 	}
 	if len(key) == 2 && key[0] == 's' && key[1] >= '0' && key[1] <= '5' {
@@ -45,47 +41,32 @@ func (w *World) IdleNodePoint(key string) (Point, bool) {
 		return Point{X: st.SeatX(), Y: st.SeatY()}, true
 	}
 	if len(key) == 6 && key[:5] == "visit" && key[5] >= '0' && key[5] <= '5' {
-		i := int(key[5] - '0')
-		st := &w.Stations[i]
-		off := visitOffsets[i]
-		return Point{X: st.SeatX() + off.X, Y: st.SeatY() + off.Y}, true
+		return w.visitPoint(int(key[5] - '0')), true
 	}
-	return w.IdleNetwork.Nodes[key], true
+	if sp, ok := w.snapWalkPoint(p); ok {
+		return sp, true
+	}
+	return p, true
 }
 
 func (w *World) GetIdleNodePoint(key string) (Point, bool) { return w.IdleNodePoint(key) }
 
 // IdleRoutePoints returns the polyline from node `fromKey` to `toKey`.
-// Default layout with only static endpoints uses the pre-baked table verbatim
-// (PS parity); any station/visit endpoint or moved layout re-routes live
-// through RouteNav so the path cannot cut through moved furniture.
+// Every leg is routed live from the snapped node positions with the measured
+// furniture footprints as obstacles; the pre-baked table only supplies the
+// authored node coordinates, never a frozen path around obsolete obstacles.
 func (w *World) IdleRoutePoints(fromKey, toKey string) []Point {
 	net := w.IdleNetwork
 	if net == nil {
 		return nil
 	}
-	fromMap := net.Routes[fromKey]
-	if fromMap == nil {
+	if net.Routes[fromKey] == nil || len(net.Routes[fromKey][toKey]) < 1 {
 		return nil
-	}
-	pts := fromMap[toKey]
-	if len(pts) < 1 {
-		return nil
-	}
-	if !isDynamicIdleNode(fromKey) && !isDynamicIdleNode(toKey) && w.stationsAtDefaultLayout() {
-		// Trust the pre-baked corridor only while nothing was dragged onto it.
-		if !polylineHitsBoxes(pts, w.movedObstacleBoxes()) {
-			out := make([]Point, len(pts))
-			copy(out, pts)
-			return out
-		}
 	}
 	a, okA := w.IdleNodePoint(fromKey)
 	b, okB := w.IdleNodePoint(toKey)
 	if !okA || !okB {
-		out := make([]Point, len(pts))
-		copy(out, pts)
-		return out
+		return nil
 	}
 	out := w.RouteNav(a, b)
 	if len(out) == 0 {

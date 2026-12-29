@@ -615,7 +615,9 @@ func (w *World) setTripLeg(trip *IdleTrip, pts []Point, now, speed, minDur float
 }
 
 // tripRemainingClear reports whether the not-yet-walked part of the trip's
-// current polyline still avoids every current station/prop obstacle.
+// current polyline still has full whale clearance from every current desk,
+// chair and prop footprint. The whale's own chair is exempted so the final
+// step into its seat stays valid.
 func (w *World) tripRemainingClear(trip *IdleTrip, now float64) bool {
 	if trip == nil || len(trip.Points) < 2 {
 		return true
@@ -626,13 +628,11 @@ func (w *World) tripRemainingClear(trip *IdleTrip, now float64) bool {
 	}
 	dist := p * trip.Total
 	rest := routeForwardSegment(trip.Points, trip.Total, dist, trip.Total)
-	obs := w.navObstacles()
-	for k := 1; k < len(rest); k++ {
-		if !w.segmentClear(rest[k-1], rest[k], obs) {
-			return false
-		}
+	var exempt uint8
+	if trip.SeatIndex >= 0 && trip.SeatIndex < 6 {
+		exempt = 1 << uint(trip.SeatIndex)
 	}
-	return true
+	return w.polylineWalkable(rest, exempt)
 }
 
 // ApplyStationMoveEffects re-anchors every in-flight journey after station i's
@@ -750,7 +750,7 @@ func (w *World) ApplyStationMoveEffects(i int, now float64) {
 		}
 		// A visitor chatting with (or walking to) seat i: retarget visit_i.
 		if trip.Activity == "chat" && trip.ChatTargetSeat == i && trip.Mode != "return" && trip.Mode != "leave" {
-			visit := Point{X: seatPt.X + visitOffsets[i].X, Y: seatPt.Y + visitOffsets[i].Y}
+			visit := w.visitPoint(i)
 			switch trip.Mode {
 			case "walk":
 				cur, ok := w.IdleTripCurrentPos(j, now)
@@ -823,6 +823,93 @@ func (w *World) ApplyStationMoveEffects(i int, now float64) {
 				w.setTripLeg(trip, pts, now, IdleWalkSpeed, 90.0)
 			}
 			logf("station move reroute trip seat=%d id=%s mode=%s dest=%s", j, trip.SessionID, trip.Mode, trip.DestNode)
+		}
+	}
+}
+
+// rerouteAfterLayoutChange is called after desks, props or the visible theme
+// change. Any active door walk or idle trip whose remaining polyline lost
+// its whale clearance is re-routed from the whale's current position with
+// the new footprint set.
+func (w *World) rerouteAfterLayoutChange(now float64) {
+	door := Point{X: 455, Y: 360}
+	for i := 0; i < 6; i++ {
+		seat := w.Seats[i]
+		if seat == nil || (seat.Phase != "in" && seat.Phase != "out") {
+			continue
+		}
+		snap := w.Walks[i]
+		if snap == nil || len(snap.Points) < 2 {
+			continue
+		}
+		p := clampF(simWalkProgress(snap.StartedAt, snap.Duration, now), 0, 1)
+		cur := pointAlong(snap.Points, snap.Total, p)
+		rest := routeForwardSegment(snap.Points, snap.Total, p*snap.Total, snap.Total)
+		exempt := uint8(1) << uint(i)
+		if w.polylineWalkable(rest, exempt) {
+			continue
+		}
+		st := &w.Stations[i]
+		dest := door
+		speed := 100.0
+		if seat.Phase == "in" {
+			dest = Point{X: st.SeatX(), Y: st.SeatY()}
+			speed = 240.0
+		}
+		pts := w.RouteNav(cur, dest)
+		if len(pts) < 2 {
+			continue
+		}
+		total := pathTotal(pts)
+		w.Walks[i] = &WalkSnapshot{Points: pts, Total: total, StartedAt: now, Duration: math.Max(1.0, total/speed*1000.0)}
+		w.PhaseStarts[itoa(i)+"|"+seat.ID+"|"+seat.Phase] = now
+		logf("layout change reroute %s seat=%d total=%.1f", seat.Phase, i, total)
+	}
+	for j, trip := range w.IdleTrips {
+		if trip == nil {
+			continue
+		}
+		if trip.Mode != "walk" && trip.Mode != "leave" && trip.Mode != "return" {
+			continue
+		}
+		if w.tripRemainingClear(trip, now) {
+			continue
+		}
+		cur, ok := w.IdleTripCurrentPos(j, now)
+		if !ok {
+			continue
+		}
+		var pts []Point
+		switch trip.Mode {
+		case "return":
+			own := &w.Stations[j]
+			dest := Point{X: own.SeatX(), Y: own.SeatY()}
+			pts = w.RouteNav(cur, dest)
+			if len(pts) >= 2 {
+				w.setTripLeg(trip, pts, now, IdleReturnSpeed, 150.0)
+			}
+		case "leave":
+			pts = w.RouteNav(cur, door)
+			if len(pts) >= 2 {
+				w.setTripLeg(trip, pts, now, IdleLeaveSpeed, 90.0)
+			}
+		case "walk":
+			dest, ok2 := w.IdleNodePoint(trip.DestNode)
+			if !ok2 {
+				continue
+			}
+			pts = w.RouteNav(cur, dest)
+			if trip.Activity == "drink_water" {
+				if stand, sok := w.standPoint(trip.FacilityID); sok {
+					leg := w.RouteNav(dest, stand)
+					if len(leg) >= 2 {
+						pts = joinSegments(pts, leg, true)
+					}
+				}
+			}
+			if len(pts) >= 2 {
+				w.setTripLeg(trip, pts, now, IdleWalkSpeed, 90.0)
+			}
 		}
 	}
 }

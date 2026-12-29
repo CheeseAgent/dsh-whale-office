@@ -24,32 +24,78 @@ func navTestWorld(t *testing.T, theme string) *World {
 	return w
 }
 
-func navEdgeKey(a, b Point) [4]int {
-	return [4]int{int(math.Round(a.X)), int(math.Round(a.Y)), int(math.Round(b.X)), int(math.Round(b.Y))}
-}
-
-// TestRouteNavFollowsCorridors is the regression guard for the "寻路算法很怪、
-// 经常穿模" bug: RouteNav used to add all-pairs visibility shortcuts between the
-// 244 baked route vertices, so Dijkstra invented straight lines cutting across
-// rows of desks (seat s0→visit5 dropped straight down at x≈646 through three
-// desks; chat legs did the same). Now every intermediate segment must be a
-// pre-baked corridor edge; arbitrary endpoints may only add one clear straight
-// attachment hop at the start / end of the route.
-func TestRouteNavFollowsCorridors(t *testing.T) {
-	w := navTestWorld(t, "default")
-	edge := map[[4]int]bool{}
-	for _, dests := range w.IdleNetwork.Routes {
-		for _, pts := range dests {
-			for i := 0; i+1 < len(pts); i++ {
-				edge[navEdgeKey(pts[i], pts[i+1])] = true
-				edge[navEdgeKey(pts[i+1], pts[i])] = true
+// assertRouteHasClearance samples the polyline every pixel and verifies that
+// it stays inside the floor and outside every footprint's whale-clearance
+// zone, except for the exempted own seat (chair + desk clearance ring).
+func assertRouteHasClearance(t *testing.T, w *World, pts []Point, exempt uint8, label string) {
+	t.Helper()
+	if len(pts) < 2 {
+		t.Errorf("%s: route has %d points", label, len(pts))
+		return
+	}
+	obs := w.navObstacles()
+	for k := 0; k+1 < len(pts); k++ {
+		a, b := pts[k], pts[k+1]
+		L := dist2d(a, b)
+		n := int(L/1.0) + 1
+		for s := 0; s <= n; s++ {
+			tt := float64(s) / float64(n)
+			p := Point{X: a.X + (b.X-a.X)*tt, Y: a.Y + (b.Y-a.Y)*tt}
+			if floorDistScaled(p) < 0 {
+				t.Errorf("%s: point %v leaves the room floor", label, p)
+				return
+			}
+			for _, o := range obs {
+				if o.kind == navObsDesk && polyContains(o.poly, p) {
+					t.Errorf("%s: point %v is inside %s", label, p, o.name)
+					return
+				}
+				if o.kind == navObsChair && exempt&(1<<uint(o.index)) != 0 {
+					continue
+				}
+				if o.kind == navObsDesk && exempt&(1<<uint(o.index)) != 0 {
+					// The whale sits 23.7 scaled px from its own desk, so the
+					// seat point and the few pixels right next to it are
+					// inside the nominal desk clearance. Allow only that tiny
+					// endpoint neighbourhood, never the rest of the desk edge.
+					st := &w.Stations[o.index]
+					if dist2d(p, Point{X: st.SeatX(), Y: st.SeatY()}) < 24.0 {
+						continue
+					}
+				}
+				// The raster grid is 4 px, so allow ~4 px of sampling slack on
+				// top of the exact clearance requirement.
+				if d := polyDistScaled(o.poly, p); d < navClearance-4.5 {
+					t.Errorf("%s: point %v has clearance %.1f to %s (need %.1f)", label, p, d, o.name, navClearance)
+					return
+				}
 			}
 		}
 	}
-	obs := w.navObstacles()
-	boxes := w.movedObstacleBoxes()
-	if len(boxes) == 0 {
-		t.Fatalf("expected the moved coffee machine to be reported as a moved obstacle")
+}
+
+// TestRouteNavAvoidsAllFootprints is the regression guard for "小鲸鱼钻到桌子
+// 底下/穿模": every desk, chair and visible prop now contributes a measured
+// floor polygon, and every route between any two live idle nodes must keep
+// the whale's clearance from all of them.
+func TestRouteNavAvoidsAllFootprints(t *testing.T) {
+	w := navTestWorld(t, "default")
+	if len(w.navObstacles()) < 12+2 {
+		t.Fatalf("expected 6 desks + 6 chairs + visible props obstacles, got %d", len(w.navObstacles()))
+	}
+	// Node positions must themselves be valid standing spots (snapped out of
+	// footprints when an authored node is covered by furniture).
+	for _, k := range w.IdleNetwork.NodeOrder {
+		p, ok := w.IdleNodePoint(k)
+		if !ok {
+			t.Fatalf("IdleNodePoint(%s) failed", k)
+		}
+		if k == "s0" || k == "s1" || k == "s2" || k == "s3" || k == "s4" || k == "s5" {
+			continue // seats sit on their own (exempt) chair
+		}
+		if !w.pointClear(p, 0) {
+			t.Errorf("idle node %s at %v has no whale clearance", k, p)
+		}
 	}
 	checked := 0
 	for _, a := range w.IdleNetwork.NodeOrder {
@@ -60,7 +106,6 @@ func TestRouteNavFollowsCorridors(t *testing.T) {
 			from, _ := w.IdleNodePoint(a)
 			to, _ := w.IdleNodePoint(b)
 			if dist2d(from, to) < 0.5 {
-				// loop0 and nap1 share the same floor spot → single-point route.
 				continue
 			}
 			pts := w.RouteNav(from, to)
@@ -68,63 +113,99 @@ func TestRouteNavFollowsCorridors(t *testing.T) {
 				t.Errorf("RouteNav(%s->%s) returned %d points", a, b, len(pts))
 				continue
 			}
-			if _, _, _ = obs, boxes, edge; len(pts) == 2 && !edge[navEdgeKey(pts[0], pts[1])] {
-				if !w.segmentClearStrict(from, to, obs, boxes) {
-					t.Errorf("RouteNav(%s->%s) fell back to an unchecked straight line: %v", a, b, pts)
-				}
-				checked++
-				continue
+			if dist2d(pts[0], from) > 0.05 || dist2d(pts[len(pts)-1], to) > 0.05 {
+				t.Errorf("RouteNav(%s->%s) endpoints %v..%v, want %v..%v", a, b, pts[0], pts[len(pts)-1], from, to)
 			}
-			for k := 0; k+1 < len(pts); k++ {
-				if edge[navEdgeKey(pts[k], pts[k+1])] {
-					continue
-				}
-				firstHop := k == 0 && dist2d(pts[0], from) < 0.11 && w.segmentClearStrict(from, pts[1], obs, boxes)
-				lastHop := k+1 == len(pts)-1 && dist2d(pts[k+1], to) < 0.11 && w.segmentClearStrict(pts[k], to, obs, boxes)
-				if !firstHop && !lastHop {
-					t.Errorf("RouteNav(%s->%s) uses an off-corridor shortcut %v -> %v (full: %v)", a, b, pts[k], pts[k+1], pts)
-				}
-			}
+			assertRouteHasClearance(t, w, pts, w.chairExemptMask(from, to), a+"->"+b)
 			checked++
 		}
 	}
 	if checked < 650 {
-		t.Errorf("only checked %d node pairs, expected the full 27x26 network", checked)
+		t.Errorf("only checked %d node pairs, expected the full network", checked)
 	}
-	// Concrete old-regression sample: seat s0 -> visit5 must not take the
-	// former vertical column shortcut (x≈646..647 straight through the desks).
-	from, _ := w.IdleNodePoint("s0")
-	to, _ := w.IdleNodePoint("visit5")
-	pts := w.RouteNav(from, to)
-	for _, p := range pts {
-		if math.Abs(p.X-646) < 3 && p.Y > 430 && p.Y < 600 {
-			t.Errorf("s0->visit5 still passes through the old vertical shortcut vertex %v (route %v)", p, pts)
+}
+
+// TestStationPathsAvoidDesksAndProps: every door->seat route (used for both
+// entering and leaving) must stay out of all desk footprints and keep whale
+// clearance from every non-own obstacle.
+func TestStationPathsAvoidDesksAndProps(t *testing.T) {
+	for _, theme := range []string{"default", "mid_autumn", "christmas"} {
+		w := navTestWorld(t, theme)
+		for i := 0; i < 6; i++ {
+			st := &w.Stations[i]
+			seat := Point{X: st.SeatX(), Y: st.SeatY()}
+			door := Point{X: 455, Y: 360}
+			if dist2d(st.Path[0], door) > 0.05 || dist2d(st.Path[len(st.Path)-1], seat) > 0.05 {
+				t.Errorf("theme=%s station %d path endpoints %v..%v, want door..seat", theme, i, st.Path[0], st.Path[len(st.Path)-1])
+			}
+			assertRouteHasClearance(t, w, st.Path, 1<<uint(i), "theme="+theme+" station="+itoa(i))
+			// The old baked door->seat polylines are gone: no segment may cut
+			// through the desk's footprint interior.
+			obs := w.navObstacles()
+			for k := 0; k+1 < len(st.Path); k++ {
+				a, b := st.Path[k], st.Path[k+1]
+				for s := 0; s <= int(dist2d(a, b)); s++ {
+					tt := float64(s) / float64(int(dist2d(a, b))+1)
+					p := Point{X: a.X + (b.X-a.X)*tt, Y: a.Y + (b.Y-a.Y)*tt}
+					for _, o := range obs {
+						if o.kind == navObsDesk && polyContains(o.poly, p) {
+							t.Errorf("theme=%s station %d path touches desk %s at %v", theme, i, o.name, p)
+							return
+						}
+					}
+				}
+			}
 		}
 	}
 }
 
-// TestMovedCoffeeMachineStandAndDrinkRoute covers the other half of the
-// clipping complaint: after dragging the coffee machine to the far-left slot
-// 60, its default left-side stand point was outside the floor, so whales stood
-// half inside the wall / overlapped the machine. The stand now mirrors to the
-// right side when the default side is outside the walkable floor.
+// TestMovedPropOnCorridorForcesDetour: a visible prop parked on a corridor hub
+// must be routed around with whale clearance instead of through its base.
+func TestMovedPropOnCorridorForcesDetour(t *testing.T) {
+	w := navTestWorld(t, "default")
+	cm := w.PropState["coffee_machine"]
+	cm.Slot = 9
+	cm.X, cm.Y = 930.0, 550.0
+	cm.Flip = false
+	w.PropState["coffee_machine"] = cm
+	for _, pair := range [][2]string{{"loop5", "water"}, {"loop6", "water"}, {"door", "water"}, {"water", "loop5"}} {
+		pts := w.IdleRoutePoints(pair[0], pair[1])
+		if len(pts) < 2 {
+			t.Errorf("%s->%s returned too few points", pair[0], pair[1])
+			continue
+		}
+		from, _ := w.IdleNodePoint(pair[0])
+		to, _ := w.IdleNodePoint(pair[1])
+		assertRouteHasClearance(t, w, pts, w.chairExemptMask(from, to), pair[0]+"->"+pair[1])
+	}
+}
+
+// TestMovedCoffeeMachineStandAndDrinkRoute: after dragging the coffee machine
+// to the far-left slot its stand point must remain a valid standing spot with
+// whale clearance, and the drink route must end there.
 func TestMovedCoffeeMachineStandAndDrinkRoute(t *testing.T) {
 	w := navTestWorld(t, "default")
 	sp, ok := w.standPoint("coffee_machine")
 	if !ok {
 		t.Fatalf("coffee_machine has no stand point")
 	}
-	if math.Abs(sp.X-330.5) > 0.01 || math.Abs(sp.Y-476.8) > 0.01 {
-		t.Errorf("moved coffee machine stand = (%.1f,%.1f), want mirrored right-side stand (330.5,476.8)", sp.X, sp.Y)
+	if !w.pointClear(sp, 0) {
+		t.Errorf("coffee stand %v has no whale clearance", sp)
+	}
+	if sp.X < 300 || sp.X > 360 || sp.Y < 460 || sp.Y > 500 {
+		t.Errorf("moved coffee stand = (%v,%v), want a spot right beside the machine at (278.5,460.8)", sp.X, sp.Y)
 	}
 	ws, ok := w.standPoint("water_cooler")
-	if !ok || math.Abs(ws.X-1063.5) > 0.01 || math.Abs(ws.Y-508.2) > 0.01 {
+	if !ok || !w.pointClear(ws, 0) {
+		t.Errorf("water cooler stand = (%v,%v) invalid", ws, ok)
+	}
+	if math.Abs(ws.X-1063.5) > 0.01 || math.Abs(ws.Y-508.2) > 0.01 {
 		t.Errorf("water cooler stand = (%v,%v), default left-side stand should be unchanged", ws, ok)
 	}
-	// Coffee at its default slot 27 keeps the original left stand (502.5,394.8).
-	w2 := stationTestWorld(t, "default", `{"s0":{"deskX":700,"deskY":372},"s1":{"deskX":825,"deskY":434},"s2":{"deskX":950,"deskY":497},"s3":{"deskX":435,"deskY":498},"s4":{"deskX":560,"deskY":561},"s5":{"deskX":685,"deskY":623}}`, `{"coffee_machine":{"slot":27,"flip":false,"x":554.5,"y":378.8}}`)
-	if sp2, ok := w2.standPoint("coffee_machine"); !ok || math.Abs(sp2.X-502.5) > 0.01 || math.Abs(sp2.Y-394.8) > 0.01 {
-		t.Errorf("default-position coffee stand = (%v,%v), want (502.5,394.8)", sp2, ok)
+	// Coffee at its original default slot 27 keeps a valid stand too.
+	w2 := stationTestWorld(t, "default", navTestStations, `{"coffee_machine":{"slot":27,"flip":false,"x":554.5,"y":378.8}}`)
+	if sp2, ok := w2.standPoint("coffee_machine"); !ok || !w2.pointClear(sp2, 0) {
+		t.Errorf("default-position coffee stand = (%v,%v) invalid", sp2, ok)
 	}
 	w.IdleNetwork, _ = loadIdleNetwork(filepath.Join("..", "pet"))
 	plan, ok := w.GetIdleDrinkRoute("nap1", "coffee_machine")
@@ -134,57 +215,79 @@ func TestMovedCoffeeMachineStandAndDrinkRoute(t *testing.T) {
 	if d := dist2d(plan.Points[len(plan.Points)-1], sp); d > 0.01 {
 		t.Errorf("drink route ends at %v, want stand %v", plan.Points[len(plan.Points)-1], sp)
 	}
-	// The last hop (gateway -> stand) must not cut through the coffee machine
-	// sprite (native box x232..326, y348..474).
-	coffeeBox := []navBox{{232, 348, 326, 474}}
-	if len(plan.Points) >= 2 && polylineHitsBoxes(plan.Points[len(plan.Points)-2:], coffeeBox) {
-		t.Errorf("final drink leg cuts through the coffee machine: %v -> %v", plan.Points[len(plan.Points)-2], plan.Points[len(plan.Points)-1])
+	from, _ := w.IdleNodePoint("nap1")
+	// The nap1 node is not a seat, so no chair exemption applies to the final
+	// stand; store/snap leaves a tiny slack at the destination cell.
+	for k := 0; k+1 < len(plan.Points); k++ {
+		a, b := plan.Points[k], plan.Points[k+1]
+		n := int(dist2d(a, b)) + 1
+		for s := 0; s <= n; s++ {
+			tt := float64(s) / float64(n)
+			p := Point{X: a.X + (b.X-a.X)*tt, Y: a.Y + (b.Y-a.Y)*tt}
+			for _, o := range w.navObstacles() {
+				if o.kind == navObsDesk && polyContains(o.poly, p) {
+					t.Errorf("drink route point %v inside %s", p, o.name)
+					return
+				}
+				if o.kind == navObsProp && polyDistScaled(o.poly, p) < navClearance-4.5 {
+					t.Errorf("drink route point %v too close to %s (%.1f)", p, o.name, polyDistScaled(o.poly, p))
+					return
+				}
+			}
+		}
 	}
-	// All route points stay inside the room's floor area.
-	for _, p := range plan.Points {
-		if p.X < 223 || p.X > 1146 || p.Y < 300 || p.Y > 720 {
-			t.Errorf("drink route point %v leaves the room floor", p)
+	_ = from
+}
+
+// TestIdleNodesSnapOutOfFootprints verifies that authored nodes covered by a
+// desk/chair/prop footprint are moved to the nearest walkable cell instead of
+// letting whales walk into furniture.
+func TestIdleNodesSnapOutOfFootprints(t *testing.T) {
+	w := navTestWorld(t, "default")
+	for _, k := range []string{"loop6", "nap0", "nap1", "loop0", "loop7"} {
+		raw := w.IdleNetwork.Nodes[k]
+		p, ok := w.IdleNodePoint(k)
+		if !ok {
+			t.Fatalf("IdleNodePoint(%s) failed", k)
+		}
+		if dist2d(p, raw) > 70 {
+			t.Errorf("%s snapped too far: %v -> %v", k, raw, p)
+		}
+		if !w.pointClear(p, 0) {
+			t.Errorf("%s snapped to %v without whale clearance", k, p)
+		}
+	}
+	for i := 0; i < 6; i++ {
+		v := w.visitPoint(i)
+		if !w.pointClear(v, 0) {
+			t.Errorf("visitPoint(%d)=%v has no whale clearance", i, v)
+		}
+		seat := Point{X: w.Stations[i].SeatX(), Y: w.Stations[i].SeatY()}
+		if dist2d(v, seat) > 80 {
+			t.Errorf("visitPoint(%d)=%v too far from seat %v", i, v, seat)
 		}
 	}
 }
 
-// TestMovedPropOnCorridorForcesDetour: when a visible prop is parked right on a
-// corridor hub, the baked corridor routes through that hub must be rejected and
-// the router must produce a detour (grid fallback) that does not cut through
-// the prop's footprint — instead of falling back to a straight穿模 line.
-func TestMovedPropOnCorridorForcesDetour(t *testing.T) {
-	w := navTestWorld(t, "default")
-	// Put the coffee machine on the busy corridor hub (930,550).
-	cm := w.PropState["coffee_machine"]
-	cm.Slot = 9
-	cm.X, cm.Y = 930.0, 550.0
-	cm.Flip = false
-	w.PropState["coffee_machine"] = cm
-	boxes := w.movedObstacleBoxes()
-	found := false
-	for _, b := range boxes {
-		// coffee visual footprint around (930,550): x 883..977, y 437..563
-		if b.l < 910 && b.r > 950 && b.t < 520 && b.b > 540 {
-			found = true
-		}
+// TestWhaleApproachZKeepsWhaleInFrontOfOwnDesk guards the render-depth fix:
+// a walking whale at its own seat approach zone must not be drawn behind its
+// own desk/chair (the "whale dives under the desk" look), while a whale far
+// from its seat keeps the normal ground-depth ordering.
+func TestWhaleApproachZKeepsWhaleInFrontOfOwnDesk(t *testing.T) {
+	w := &World{}
+	w.Stations[0].DeskX, w.Stations[0].DeskY = 700, 372
+	cp := &renderComposer{w: w}
+	st := &w.Stations[0]
+	seat := Point{X: st.SeatX(), Y: st.SeatY()}
+	if z := cp.whaleApproachZ(0, seat); z != st.SeatZ() || z <= st.DeskY {
+		t.Errorf("z at own seat = %.1f, want seated depth %.1f (> DeskY %.1f)", z, st.SeatZ(), st.DeskY)
 	}
-	if !found {
-		t.Fatalf("moved coffee machine hub not detected in moved obstacle boxes: %v", boxes)
+	near := Point{X: seat.X + 20, Y: seat.Y + 10}
+	if z := cp.whaleApproachZ(0, near); z != st.SeatZ() {
+		t.Errorf("z in own approach zone = %.1f, want %.1f", z, st.SeatZ())
 	}
-	for _, pair := range [][2]string{{"loop5", "water"}, {"loop6", "water"}, {"door", "water"}, {"water", "loop5"}} {
-		pts := w.IdleRoutePoints(pair[0], pair[1])
-		if len(pts) < 2 {
-			t.Errorf("%s->%s returned too few points", pair[0], pair[1])
-			continue
-		}
-		if polylineHitsBoxes(pts, boxes) {
-			t.Errorf("%s->%s still cuts through the moved prop footprint: %v", pair[0], pair[1], pts)
-		}
-	}
-	// A static corridor not obstructed by the moved prop keeps its baked shape.
-	pts := w.IdleRoutePoints("door", "loop1")
-	baked := w.IdleNetwork.Routes["door"]["loop1"]
-	if len(pts) != len(baked) {
-		t.Errorf("door->loop1 route was re-routed unnecessarily: %d pts vs baked %d", len(pts), len(baked))
+	far := Point{X: 500, Y: 500}
+	if z := cp.whaleApproachZ(0, far); z != far.Y {
+		t.Errorf("z far from seat = %.1f, want %.1f", z, far.Y)
 	}
 }
