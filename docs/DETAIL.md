@@ -1,6 +1,6 @@
 # 鲸鱼工位 · 桌面宠物
 
-浮在 DSH 窗口之外的像素鲸鱼办公室桌宠（插件代码 v0.6.0，原生 Go 运行时；素材：DSH Pixel Whale Office Assets v3.1.0 + mini-side assets v1.0）。它是一个独立的、无边框、置顶、不占任务栏的 Windows 窗口；背景按办公室轮廓镂空，透明处鼠标可直接点到后面的桌面或其它窗口。
+浮在 DSH 窗口之外的像素鲸鱼办公室桌宠（插件代码 v0.6.1，原生 Go 运行时；素材：DSH Pixel Whale Office Assets v3.1.0 + mini-side assets v1.0）。它是一个独立的、无边框、置顶、不占任务栏的 Windows 窗口；背景按办公室轮廓镂空，透明处鼠标可直接点到后面的桌面或其它窗口。
 
 ## 架构
 
