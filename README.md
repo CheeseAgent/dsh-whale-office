@@ -10,7 +10,7 @@ A borderless pixel-art whale-office desktop pet for DeepSeek Harness on Windows.
 
 ![鲸鱼工位桌宠预览：像素鲸鱼在办公室里工作、等审批、摸鱼、溜走](docs/preview.png)
 
-> **版本说明**：插件代码版本 **0.6.1**（原生 Go 运行时）；美术素材来自 **DSH Pixel Whale Office Assets v3.1.0**（由 Gemini 协助生成），侧边叠罗汉迷你素材来自 **mini-side assets v1.0**。素材版本和代码分开记。
+> **版本说明**：插件代码版本 **0.6.2**（原生 Go 运行时）；美术素材来自 **DSH Pixel Whale Office Assets v3.1.0**（由 Gemini 协助生成），侧边叠罗汉迷你素材来自 **mini-side assets v1.0**。素材版本和代码分开记。
 
 ## 它能做什么
 
@@ -110,7 +110,7 @@ dsh-whale-office/
 ├─ index.js                  Host half: loopback bridge + spawn pet process
 ├─ client.js                 Web half: publish session states, receive open commands
 ├─ cordis.patch.yml          DSH bundle patch (row id: whale-office)
-├─ package.json              DSH plugin/bundle manifest, version 0.6.1
+├─ package.json              DSH plugin/bundle manifest, version 0.6.2
 ├─ locale/{zh,en}.json       Plugin list title/description; detail preview pointers
 ├─ icon.png                  Plugin icon
 ├─ pet/
