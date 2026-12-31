@@ -87,24 +87,59 @@ func TestMinibarShrinkRenderAndRestore(t *testing.T) {
 	if diff == 0 {
 		t.Errorf("minibar sleeping whale does not animate")
 	}
-	// Left-edge orientation mirrors the sprite and keeps the body centred.
-	wLeft := w
+	// Left-edge orientation keeps the body centred and the sprite unflipped.
+	// Both edges face the sleeping whale INTO the screen: the right-edge tab
+	// (the default here) shows it facing left with its pink cheek on the left
+	// half; the left-edge tab shows it facing right with the cheek on the right.
+	wLeft := *w
 	wLeft.MinibarEdge = "left"
 	cl := wLeft.ComposeMinibarFrame(1250, 2.0)
-	if cl.W != c.W {
+	if cl.W != c.W || cl.H != c.H {
 		t.Fatalf("left badge canvas = %dx%d", cl.W, cl.H)
 	}
-	leftSum, rightSum := 0, 0
-	for y := 0; y < c.H; y++ {
-		for x := 0; x < c.W/2; x++ {
-			leftSum += int(c.Pix[(y*c.W+x)*4+3])
+	centred := func(cv *Canvas) bool {
+		leftSum, rightSum := 0, 0
+		for y := 0; y < cv.H; y++ {
+			for x := 0; x < cv.W/2; x++ {
+				leftSum += int(cv.Pix[(y*cv.W+x)*4+3])
+			}
+			for x := cv.W / 2; x < cv.W; x++ {
+				rightSum += int(cv.Pix[(y*cv.W+x)*4+3])
+			}
 		}
-		for x := c.W / 2; x < c.W; x++ {
-			rightSum += int(c.Pix[(y*c.W+x)*4+3])
-		}
+		return leftSum > 0 && rightSum > 0
 	}
-	if leftSum == 0 || rightSum == 0 {
-		t.Errorf("minibar body off-centre: left alpha %d right alpha %d", leftSum, rightSum)
+	if !centred(c) || !centred(cl) {
+		t.Errorf("minibar body off-centre on one of the edges")
+	}
+	cheekMeanX := func(cv *Canvas) (float64, int) {
+		sum, n := 0.0, 0
+		for y := 0; y < cv.H; y++ {
+			for x := 0; x < cv.W; x++ {
+				i := (y*cv.W + x) * 4
+				r, g, b, a := int(cv.Pix[i]), int(cv.Pix[i+1]), int(cv.Pix[i+2]), int(cv.Pix[i+3])
+				// Pre-multiplied pink cheek of nap_lounge (straight 255,145,175).
+				if a > 128 && r > 180 && r > g+30 && b > g && b < r {
+					sum += float64(x)
+					n++
+				}
+			}
+		}
+		if n == 0 {
+			return 0, 0
+		}
+		return sum / float64(n), n
+	}
+	rightEdgeMean, rightN := cheekMeanX(c)
+	leftEdgeMean, leftN := cheekMeanX(cl)
+	if rightN == 0 || leftN == 0 {
+		t.Fatalf("no cheek pixels found: right-edge=%d left-edge=%d", rightN, leftN)
+	}
+	if rightEdgeMean >= float64(c.W)/2 {
+		t.Errorf("right-edge minibar whale faces outward: cheek mean x = %.1f, want left half (< %.1f)", rightEdgeMean, float64(c.W)/2)
+	}
+	if leftEdgeMean <= float64(cl.W)/2 {
+		t.Errorf("left-edge minibar whale faces outward: cheek mean x = %.1f, want right half (> %.1f)", leftEdgeMean, float64(cl.W)/2)
 	}
 	if raw, err := c.pngBytes(); err == nil {
 		dir := filepath.Join("..", "docs", "go-port")

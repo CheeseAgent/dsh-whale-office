@@ -97,14 +97,14 @@ func (w *World) ComposeMinibarFrame(now, dpiScale float64) *Canvas {
 	if fr == nil {
 		return c
 	}
-	// In the 40x40 nap_lounge cell the lying whale body covers native x9..28,
-	// y21..33 (the floating z stays in x22..29, y8..18). Centre the body's
-	// centre on the badge; the right-edge orientation draws unflipped and the
-	// left-edge orientation mirrors the 40px cell, which mirrors the body to
-	// x11..30. The whole cell is drawn at native*dockUnitDip size, so the z
-	// never leaves the 42 DIP canvas.
+	// In the 40x40 nap_lounge cell the lying whale faces right. Its body
+	// covers native x9..28, y21..33 (the floating z stays in x22..29, y8..18).
+	// Mirror it so it always faces INTO the screen: unflipped (facing right)
+	// for the left-edge tab, flipped (facing left) for the right-edge tab —
+	// the same inward-facing convention as the working mini-side frames.
+	// Unflipped body centre is native 19; mirrored it sits at 21.
 	scale := dockUnitDip
-	flip := w.MinibarEdge == "left"
+	flip := w.MinibarEdge != "left"
 	bodyCenterX := 19.0
 	if flip {
 		bodyCenterX = 21.0
