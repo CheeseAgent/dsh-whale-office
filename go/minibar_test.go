@@ -55,11 +55,56 @@ func TestMinibarShrinkRenderAndRestore(t *testing.T) {
 		t.Fatalf("badge canvas = %dx%d", c.W, c.H)
 	}
 	alphaSum := 0
+	opaque := 0
 	for i := 3; i < len(c.Pix); i += 4 {
 		alphaSum += int(c.Pix[i])
+		if c.Pix[i] > 24 {
+			opaque++
+		}
 	}
 	if alphaSum < 50000 {
 		t.Errorf("badge looks empty: alpha sum %d", alphaSum)
+	}
+	// No box / fill: corners and edges of the 42 DIP canvas stay transparent.
+	for _, pt := range [][2]int{{0, 0}, {c.W - 1, 0}, {0, c.H - 1}, {c.W - 1, c.H - 1}, {4, c.H / 2}, {c.W / 2, 4}, {c.W - 5, c.H / 2}} {
+		if a := c.Pix[(pt[1]*c.W+pt[0])*4+3]; a != 0 {
+			t.Errorf("minibar background not transparent at %v: alpha=%d", pt, a)
+		}
+	}
+	// Only the small sleeping whale (plus its z) is drawn: well under a
+	// quarter of the badge is opaque, so no monitor/desk/laptop silhouette.
+	if opaque > c.W*c.H/4 {
+		t.Errorf("minibar too full for a lone sleeping whale: %d opaque px of %d", opaque, c.W*c.H)
+	}
+	// Animation runs: a later time picks another nap frame.
+	c2 := w.ComposeMinibarFrame(1250+1000, 2.0)
+	diff := 0
+	for i := range c.Pix {
+		if c.Pix[i] != c2.Pix[i] {
+			diff++
+		}
+	}
+	if diff == 0 {
+		t.Errorf("minibar sleeping whale does not animate")
+	}
+	// Left-edge orientation mirrors the sprite and keeps the body centred.
+	wLeft := w
+	wLeft.MinibarEdge = "left"
+	cl := wLeft.ComposeMinibarFrame(1250, 2.0)
+	if cl.W != c.W {
+		t.Fatalf("left badge canvas = %dx%d", cl.W, cl.H)
+	}
+	leftSum, rightSum := 0, 0
+	for y := 0; y < c.H; y++ {
+		for x := 0; x < c.W/2; x++ {
+			leftSum += int(c.Pix[(y*c.W+x)*4+3])
+		}
+		for x := c.W / 2; x < c.W; x++ {
+			rightSum += int(c.Pix[(y*c.W+x)*4+3])
+		}
+	}
+	if leftSum == 0 || rightSum == 0 {
+		t.Errorf("minibar body off-centre: left alpha %d right alpha %d", leftSum, rightSum)
 	}
 	if raw, err := c.pngBytes(); err == nil {
 		dir := filepath.Join("..", "docs", "go-port")

@@ -72,40 +72,45 @@ func (w *World) restoreFromMinibar(now, left, top float64) {
 	logf("restored from side tab to %.1f,%.1f", left, top)
 }
 
-// ComposeMinibarFrame renders the small always-visible side tab: a rounded
-// dark badge with the mini whale centred in it and a little "z".
+// ComposeMinibarFrame renders the small always-visible side tab: no badge box
+// or background fill, just a sleeping whale (nap_lounge frames carry their own
+// rising "z") centred on a transparent 42 DIP canvas. The tab only exists when
+// nothing is active, so it deliberately shows the off-duty whale — no laptop,
+// no desk, no monitor frame.
 func (w *World) ComposeMinibarFrame(now, dpiScale float64) *Canvas {
 	if dpiScale <= 0 || math.IsNaN(dpiScale) || math.IsInf(dpiScale, 0) {
 		dpiScale = 1
 	}
 	c := newCanvas(int(math.Round(w.WinW*dpiScale)), int(math.Round(w.WinH*dpiScale)))
-	c.FillStrokeRoundRect(3, 3, 36, 36, 11, 1.2, 0xF5121822, 0xFF60A5FA)
-	if w.Assets == nil || w.Assets.DockFrames[0][0] == nil {
+	if w.Assets == nil {
 		return c
 	}
-	flip := w.MinibarEdge == "left"
-	frames := w.Assets.DockFrames[0]
-	idx := frameIdx(now, 0, 3.0, len(frames))
+	frames := w.Assets.IdleFrames["nap_lounge"]
+	if len(frames) == 0 {
+		return c
+	}
+	idx := frameIdx(now, 0, IdleAnims["nap_lounge"].FPS, len(frames))
 	fr := frames[idx]
 	if fr == nil {
 		fr = frames[0]
 	}
-	// The working whale occupies native x21..39, y20..30 inside the 40x40
-	// frame. Offset the full frame so the whale's own centre sits at the
-	// centre of the 42 DIP badge (flipping mirrors it inside the rect).
-	left := -11.0
+	if fr == nil {
+		return c
+	}
+	// In the 40x40 nap_lounge cell the lying whale body covers native x9..28,
+	// y21..33 (the floating z stays in x22..29, y8..18). Centre the body's
+	// centre on the badge; the right-edge orientation draws unflipped and the
+	// left-edge orientation mirrors the 40px cell, which mirrors the body to
+	// x11..30. The whole cell is drawn at native*dockUnitDip size, so the z
+	// never leaves the 42 DIP canvas.
+	scale := dockUnitDip
+	flip := w.MinibarEdge == "left"
+	bodyCenterX := 19.0
 	if flip {
-		left = 11.0
+		bodyCenterX = 21.0
 	}
-	top := -5.775
-	c.DrawSprite(fr, left, top, minibarSizeDip, minibarSizeDip, dpiScale, DrawOpts{Nearest: true, FlipX: flip, Opacity: 1.0})
-	if w.Text != nil {
-		zx := 26.0
-		if flip {
-			zx = 6.0
-		}
-		opt := TextOptions{PixelFont: true, SizeDip: 9.0, ColorARGB: 0xFF9AD8FF}
-		c.drawText(w.Text, "z", zx, 1.5, 12, 12, dpiScale, opt)
-	}
+	left := minibarSizeDip/2 - bodyCenterX*scale
+	top := minibarSizeDip/2 - 27.5*scale
+	c.DrawSprite(fr, left, top, float64(fr.W)*scale, float64(fr.H)*scale, dpiScale, DrawOpts{Nearest: true, FlipX: flip, Opacity: 1.0})
 	return c
 }
